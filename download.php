@@ -49,7 +49,6 @@ if ($ids != 'fileids' && !empty($ids)) {
     foreach ($ids as $id) {
         $cleanid = clean_param($id, PARAM_INT);
 
-        $downloadids[] = $cleanid;
         $eport = $DB->get_record('local_eportfolio', ['fileid' => $cleanid, 'usermodified' => $USER->id]);
 
         if ($eport) {
@@ -60,7 +59,6 @@ if ($ids != 'fileids' && !empty($ids)) {
     $allfiles = $DB->get_records('local_eportfolio', ['usermodified' => $USER->id]);
 
     foreach ($allfiles as $alf) {
-        $downloadids[] = $alf->fileid;
         $downloadids[] = (int) $alf->fileid;
     }
 }
