@@ -43,6 +43,15 @@ Set the default roles for "students" and "grading teacher" in the plugin setting
 
 ## Relase notes ##
 
+### Moodle 5.3 ###
+
+**Version 0.3.8**
+
+- Set supported Moodle version to 5.3
+- Security improvements
+  - Download only includes files of the user's own ePortfolios
+- Bug fix duplicate files in the download archive
+
 ### Moodle 5.0 ###
 
 **Version 0.3.7**
