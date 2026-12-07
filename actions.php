@@ -82,32 +82,34 @@ if ($action === 'undo') {
     }
 
     // First delete the shared file from course context.
-    $coursecontext = context_course::instance($eport->courseid);
-
+    // The file might be gone already (e.g. the course was deleted), the share entry is removed anyway.
     $fs = get_file_storage();
-    $file = $fs->get_file_by_id($eport->fileidcontext);
+    $file = (!empty($eport->fileidcontext)) ? $fs->get_file_by_id($eport->fileidcontext) : false;
 
-    // Delete the file from H5P-Table.
-    $pathnamehash = $file->get_pathnamehash();
+    // Keep the name for the event before the file is deleted.
+    $filename = (!empty($eport->title)) ? $eport->title : '';
 
-    $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $pathnamehash]);
+    if ($file) {
+        if ($filename === '') {
+            $filename = $file->get_filename();
+        }
 
-    if ($h5pfile) {
-        $DB->delete_records('h5p', ['id' => $h5pfile->id]);
+        // Delete the file from H5P-Table.
+        $pathnamehash = $file->get_pathnamehash();
+
+        $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $pathnamehash]);
+
+        if ($h5pfile) {
+            $DB->delete_records('h5p', ['id' => $h5pfile->id]);
+        }
+
+        // Now delete the file.
+        $file->delete();
     }
-
-    // Now delete the file.
-    $file->delete();
 
     if ($DB->delete_records('local_eportfolio_share', ['id' => $eport->id])) {
 
         // Trigger event for withdrawing sharing of ePortfolio.
-        $filename = '';
-        if (!empty($eport->title)) {
-            $filename = $eport->title;
-        } else {
-            $filename = $file->get_filename();
-        }
         \local_eportfolio\event\eportfolio_shared::create([
                 'objectid' => $eport->fileid,
                 'other' => [
@@ -156,12 +158,12 @@ if ($action === 'delete') {
                 $DB->update_record('local_eportfolio_share', $updatedata);
 
             } else {
-                // Delete the shared file from course context.
-                $coursecontext = context_course::instance($es->courseid);
-
+                // Delete the shared file from course context. It might be gone already.
                 $fs = get_file_storage();
-                $file = $fs->get_file_by_id($es->fileidcontext);
-                $file->delete();
+                $sharedfile = (!empty($es->fileidcontext)) ? $fs->get_file_by_id($es->fileidcontext) : false;
+                if ($sharedfile) {
+                    $sharedfile->delete();
+                }
 
                 // Delete the entry in eportfolio_share table.
                 $DB->delete_records('local_eportfolio_share', ['id' => $es->id]);
@@ -170,41 +172,44 @@ if ($action === 'delete') {
     }
 
     // Now delete the main file.
+    // The file might be gone already, the entry is removed anyway.
     $fs = get_file_storage();
-    $file = $fs->get_file_by_id($eport->fileid);
+    $file = (!empty($eport->fileid)) ? $fs->get_file_by_id($eport->fileid) : false;
 
-    // We use the pathnamehash to get the H5P file.
-    $pathnamehash = $file->get_pathnamehash();
+    // Keep the name for the event before the file is deleted.
+    $filename = (!empty($eport->title)) ? $eport->title : '';
 
-    $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $pathnamehash]);
-
-    // If H5P, delete it from the H5P table as well.
-    // Note: H5P will create an entry when the file was viewed for the first time.
-    if ($h5pfile) {
-        $DB->delete_records('h5p', ['id' => $h5pfile->id]);
-        // Also delete from files where context = 1, itemid = h5p id component core_h5p, filearea content.
-        $fs->delete_area_files('1', 'core_h5p', 'content', $h5pfile->id);
-    }
-
-    // Finally delete the selected file.
-    $file->delete();
-
-    if ($DB->delete_records('local_eportfolio', ['id' => $eport->id])) {
-
-        // Trigger event for withdrawing sharing of ePortfolio.
-        $filename = '';
-        if (!empty($eport->title)) {
-            $filename = $eport->title;
-        } else {
+    if ($file) {
+        if ($filename === '') {
             $filename = $file->get_filename();
         }
 
+        // We use the pathnamehash to get the H5P file.
+        $pathnamehash = $file->get_pathnamehash();
+
+        $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $pathnamehash]);
+
+        // If H5P, delete it from the H5P table as well.
+        // Note: H5P will create an entry when the file was viewed for the first time.
+        if ($h5pfile) {
+            $DB->delete_records('h5p', ['id' => $h5pfile->id]);
+            // Also delete from files where context = 1, itemid = h5p id component core_h5p, filearea content.
+            $fs->delete_area_files('1', 'core_h5p', 'content', $h5pfile->id);
+        }
+
+        // Finally delete the selected file.
+        $file->delete();
+    }
+
+    if ($DB->delete_records('local_eportfolio', ['id' => $eport->id])) {
+
+        // Trigger event for deleting the ePortfolio.
         \local_eportfolio\event\eportfolio_deleted::create([
                 'objectid' => $eport->fileid,
                 'other' => [
                         'description' => get_string('event:eportfolio:deleted', 'local_eportfolio',
                                 ['userid' => $USER->id, 'filename' => $filename,
-                                        'itemid' => $file->get_id()]),
+                                        'itemid' => $eport->fileid]),
                 ],
         ])->trigger();
 
@@ -240,13 +245,17 @@ if ($action == 'reuse') {
                     get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null, \core\output\notification::NOTIFY_ERROR);
         }
 
-        // First we need the course context.
-        $coursecontext = context_course::instance($courseid);
         $context = context_system::instance();
 
         // Get the file we want to create a copy of.
         $fs = get_file_storage();
-        $file = $fs->get_file_by_id($eport->fileid);
+        $file = (!empty($eport->fileid)) ? $fs->get_file_by_id($eport->fileid) : false;
+
+        if (empty($file)) {
+            // The template file is missing.
+            redirect(new moodle_url('/local/eportfolio/index.php'),
+                    get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null, \core\output\notification::NOTIFY_ERROR);
+        }
 
         // Create a new itemid to avoid conflicts.
         $itemid = file_get_unused_draft_itemid();
@@ -269,42 +278,51 @@ if ($action == 'reuse') {
 
         $newh5pfile = $DB->get_record('h5p', ['pathnamehash' => $pathnamehash]);
 
-        // Override contenthash & pathnamehash to new file.
-        $newh5pfile->pathnamehash = $filecopy->get_pathnamehash();
-        $newh5pfile->contenthash = $filecopy->get_contenthash();
+        // Without an H5P record the copy is treated like an uploaded file:
+        // H5P creates the record when the file is opened for the first time.
+        $newh5pfileid = 0;
 
-        // We need this for the next step.
-        $oldh5pfileid = $newh5pfile->id;
+        if ($newh5pfile) {
+            // Override contenthash & pathnamehash to new file.
+            $newh5pfile->pathnamehash = $filecopy->get_pathnamehash();
+            $newh5pfile->contenthash = $filecopy->get_contenthash();
 
-        unset($newh5pfile->id);
+            // We need this for the next step.
+            $oldh5pfileid = $newh5pfile->id;
 
-        $newh5pfileid = $DB->insert_record('h5p', $newh5pfile);
+            unset($newh5pfile->id);
 
-        // We need to create a copy of the H5P content as well in case the file contains additional content like images.
-        $h5pcontentfiles =
-                $DB->get_records('files', ['itemid' => $oldh5pfileid, 'component' => 'core_h5p', 'filearea' => 'content']);
+            $newh5pfileid = $DB->insert_record('h5p', $newh5pfile);
 
-        foreach ($h5pcontentfiles as $h5pcontent) {
-            if ($h5pcontent->filename != '.') {
-                // Get the file we want to create a copy of.
-                $fs = get_file_storage();
-                $file = $fs->get_file_by_id($h5pcontent->id);
+            // We need to create a copy of the H5P content as well in case the file contains additional content like images.
+            $h5pcontentfiles =
+                    $DB->get_records('files', ['itemid' => $oldh5pfileid, 'component' => 'core_h5p', 'filearea' => 'content']);
 
-                $contentitemid = $newh5pfileid;
+            foreach ($h5pcontentfiles as $h5pcontent) {
+                if ($h5pcontent->filename != '.') {
+                    // Get the file we want to create a copy of.
+                    $contentfile = $fs->get_file_by_id($h5pcontent->id);
 
-                $newcontentfile = new stdClass();
-                $newcontentfile->contextid = '1';
-                $newcontentfile->userid = $USER->id;
-                $newcontentfile->itemid = $contentitemid;
-                $newcontentfile->component = 'core_h5p';
-                $newcontentfile->filearea = 'content';
+                    if (empty($contentfile)) {
+                        continue;
+                    }
 
-                $filecontentcopy = $fs->create_file_from_storedfile($newcontentfile, $file);
+                    $contentitemid = $newh5pfileid;
 
+                    $newcontentfile = new stdClass();
+                    $newcontentfile->contextid = '1';
+                    $newcontentfile->userid = $USER->id;
+                    $newcontentfile->itemid = $contentitemid;
+                    $newcontentfile->component = 'core_h5p';
+                    $newcontentfile->filearea = 'content';
+
+                    $filecontentcopy = $fs->create_file_from_storedfile($newcontentfile, $contentfile);
+
+                }
             }
         }
 
-        if ($filecopy && $newh5pfileid) {
+        if ($filecopy) {
 
             $insertfile = new stdClass();
 

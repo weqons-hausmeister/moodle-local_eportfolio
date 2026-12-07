@@ -50,23 +50,23 @@ class sharing_form_3 extends moodleform {
         $mform->addElement('html', '<div role="group" aria-label="progress">');
 
         $mform->addElement('html',
-                '<span class="icon-round icon-round-primary mr-2 mt-4 mb-5">1. </span>' .
+                '<span class="icon-round icon-round-primary me-2 mt-4 mb-5">1. </span>' .
                 get_string('sharing:form:step:courseselection', 'local_eportfolio'));
         $mform->addElement('html', '<span class="fa fa-arrow-right mx-3"></span>');
         $mform->addElement('html',
-                '<span class="icon-round icon-round-primary mr-2 mt-4 mb-5">2. </span>' .
+                '<span class="icon-round icon-round-primary me-2 mt-4 mb-5">2. </span>' .
                 get_string('sharing:form:step:shareoptionselection', 'local_eportfolio'));
         $mform->addElement('html', '<span class="fa fa-arrow-right mx-3"></span>');
         $mform->addElement('html',
-                '<span class="icon-round icon-round-primary mr-2 mt-4 mb-5" aria-current="true">3. </span>' .
+                '<span class="icon-round icon-round-primary me-2 mt-4 mb-5" aria-current="true">3. </span>' .
                 get_string('sharing:form:step:activityselection', 'local_eportfolio'));
         $mform->addElement('html', '<span class="fa fa-arrow-right mx-3"></span>');
         $mform->addElement('html',
-                '<span class="icon-round icon-round-secondary mr-2 mt-4 mb-5">4. </span>' .
+                '<span class="icon-round icon-round-secondary me-2 mt-4 mb-5">4. </span>' .
                 get_string('sharing:form:step:userselection', 'local_eportfolio'));
         $mform->addElement('html', '<span class="fa fa-arrow-right mx-3"></span>');
         $mform->addElement('html',
-                '<span class="icon-round icon-round-secondary mr-2 mt-4 mb-5">5. </span>' .
+                '<span class="icon-round icon-round-secondary me-2 mt-4 mb-5">5. </span>' .
                 get_string('sharing:form:step:confirm', 'local_eportfolio'));
 
         $mform->addElement('html', '</div>');

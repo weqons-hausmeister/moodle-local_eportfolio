@@ -49,21 +49,20 @@ $tocourse = optional_param('tocourse', 0, PARAM_INT);
 // In case a file is not accessed via course.
 if (empty($tocourse)) {
     $section = optional_param('section', 'my', PARAM_ALPHA);
+} else {
+    // Links from the course (block, notifications) always point to a shared ePortfolio.
+    $section = 'shared';
 }
 
 $pluginconfig = get_config('local_eportfolio');
 
 $url = new moodle_url('/local/eportfolio/view.php', ['id' => $id, 'section' => $section]);
 
-// Default component.
-$component = 'local_eportfolio';
-
-// Get the right context.
+// Get the right context. The IDs are provided by the user, so they might not exist.
 if ($cmid) {
-    $context = context_module::instance($cmid);
-    $component = 'mod_eportfolio';
+    $context = context_module::instance($cmid, IGNORE_MISSING);
 } else if ($courseid) {
-    $context = context_course::instance($courseid);
+    $context = context_course::instance($courseid, IGNORE_MISSING);
 } else {
     $context = context_system::instance();
 }
@@ -86,8 +85,16 @@ if ($tocourse) {
     $backurlstring = get_string('view:eportfolio:button:backtoeportfolio', 'local_eportfolio');
 }
 
+if (empty($context)) {
+    // Unknown course or course module.
+    redirect(new moodle_url('/local/eportfolio/index.php'),
+            get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
+            \core\output\notification::NOTIFY_ERROR);
+}
+
 // Get the ePortfolio entry and file storage.
 $fs = get_file_storage();
+$file = false;
 
 // Set objectid for triggering the event.
 $objectid = 0;
@@ -104,8 +111,10 @@ if ($section === 'my') {
 
         // We need a better solution for this.
         // Move this to edit.php and also update local_eportfolio_shared, in case file was uploaded as template.
-        $getpathnamehash = $file->get_pathnamehash();
-        $h5pbypathnamehash = $DB->get_record('h5p', ['pathnamehash' => $getpathnamehash]);
+        $h5pbypathnamehash = false;
+        if ($file) {
+            $h5pbypathnamehash = $DB->get_record('h5p', ['pathnamehash' => $file->get_pathnamehash()]);
+        }
 
         if (!empty($h5pbypathnamehash)) {
             $updatedata = $eport;
@@ -145,6 +154,12 @@ if ($section === 'my') {
     }
 }
 
+if (empty($file)) {
+    // The entry exists, but the file is missing.
+    redirect($backurl, get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
+            \core\output\notification::NOTIFY_ERROR);
+}
+
 // In case additional file types will be allowed we have to replace this.
 // Convert display options to a valid object.
 $factory = new \core_h5p\factory();
@@ -160,19 +175,16 @@ $pathnamehash = $file->get_pathnamehash();
 $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $pathnamehash]);
 
 $user = $DB->get_record('user', ['id' => $eport->usermodified]);
-$userfullname = fullname($user);
+$userfullname = ($user) ? fullname($user) : '';
 
-if ($pluginconfig->disableuserselection && $USER->id != $eport->usermodified) {
+if (!empty($pluginconfig->disableuserselection) && $USER->id != $eport->usermodified) {
     $isgradingteacher = false;
     $coursecontext = context_course::instance($eport->courseid);
 
     // Check if current user is grading teacher.
     $isgradingteacher = local_eportfolio_is_grading_teacher($pluginconfig, $coursecontext);
 
-    if ($eport->shareoption === 'template') {
-        $user = $DB->get_record('user', ['id' => $eport->usermodified]);
-        $userfullname = fullname($user);
-    } else if (!$isgradingteacher) {
+    if ($eport->shareoption !== 'template' && !$isgradingteacher) {
         $userfullname = get_string('overview:table:participants:anonymous', 'local_eportfolio');
     }
 }

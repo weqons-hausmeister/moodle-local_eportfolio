@@ -108,8 +108,12 @@ function local_eportfolio_get_shared_participants($courseid, $fullcourse = null,
 
             $sharedusers = get_string('overview:table:participants:courserole', 'local_eportfolio');
 
+            $roles = [];
             foreach ($roleids as $rid) {
-                $roles[] = $rolenames[$rid];
+                // The role might have been deleted in the meantime.
+                if (isset($rolenames[$rid])) {
+                    $roles[] = $rolenames[$rid];
+                }
             }
             $sharedusers .= implode(', ', $roles);
         }
@@ -121,8 +125,12 @@ function local_eportfolio_get_shared_participants($courseid, $fullcourse = null,
 
             $sharedusers = get_string('overview:table:participants:coursegroup', 'local_eportfolio');
 
+            $groups = [];
             foreach ($groupids as $gid) {
-                $groups[] = $coursegroups[$gid]->name;
+                // The group might have been deleted in the meantime.
+                if (isset($coursegroups[$gid])) {
+                    $groups[] = format_string($coursegroups[$gid]->name, true, ['context' => $coursecontext]);
+                }
             }
 
             $sharedusers .= implode(', ', $groups);
@@ -149,7 +157,10 @@ function local_eportfolio_get_shared_participants($courseid, $fullcourse = null,
 
             foreach ($enrolled as $us) {
                 $user = $DB->get_record('user', ['id' => $us]);
-                $selecteduser[$user->id] = fullname($user);
+                // The user might have been deleted in the meantime.
+                if ($user) {
+                    $selecteduser[$user->id] = fullname($user);
+                }
             }
         }
 
@@ -221,7 +232,10 @@ function local_eportfolio_get_shared_participants_message($courseid, $fullcourse
 
         foreach ($enrolled as $us) {
             $user = $DB->get_record('user', ['id' => $us]);
-            $selecteduser[$user->id] = fullname($user);
+            // The user might have been deleted in the meantime.
+            if ($user) {
+                $selecteduser[$user->id] = fullname($user);
+            }
         }
     }
 
@@ -311,7 +325,10 @@ function local_eportfolio_get_course_roles_to_share($courseid, $shareoption = nu
     $returnroles = [];
 
     foreach ($courseroles as $cr) {
-        $returnroles[$cr] = $rolenames[$cr];
+        // A role from the settings might have been deleted in the meantime.
+        if (isset($rolenames[$cr])) {
+            $returnroles[$cr] = $rolenames[$cr];
+        }
     }
 
     return $returnroles;
@@ -452,7 +469,8 @@ function local_eportfolio_check_already_shared($id, $fileid) {
                     break;
             }
 
-            $sharedeport[$i]['course'] = $course->fullname;
+            // The course might have been deleted in the meantime.
+            $sharedeport[$i]['course'] = ($course) ? $course->fullname : './.';
             $sharedeport[$i]['shareoption'] = $shareoption;
 
             $i++;
@@ -567,8 +585,14 @@ function local_eportfolio_user_can_view_share($share, int $userid) {
         return true;
     }
 
-    $coursecontext = context_course::instance($share->courseid);
-    if (!is_enrolled($coursecontext, $userid)) {
+    // The share has expired. Same rule as in the overview.
+    if (!empty($share->enddate) && (int) $share->enddate < time()) {
+        return false;
+    }
+
+    // The course might have been deleted in the meantime.
+    $coursecontext = context_course::instance($share->courseid, IGNORE_MISSING);
+    if (!$coursecontext || !is_enrolled($coursecontext, $userid)) {
         return false;
     }
 
@@ -577,33 +601,49 @@ function local_eportfolio_user_can_view_share($share, int $userid) {
     }
 
     // Explicit user list.
-    if (!empty($share->enrolled)) {
-        $list = explode(', ', $share->enrolled);
-        if (in_array($userid, $list)) {
-            return true;
-        }
+    if (in_array($userid, local_eportfolio_explode_ids($share->enrolled), true)) {
+        return true;
     }
 
     // Role intersection.
-    if (!empty($share->roles)) {
-        $shareroles = explode(', ', $share->roles);
+    $shareroles = local_eportfolio_explode_ids($share->roles);
+    if (!empty($shareroles)) {
         $userroles = get_user_roles($coursecontext, $userid);
         foreach ($userroles as $r) {
-            if (in_array((int) $r->roleid, $shareroles)) {
+            if (in_array((int) $r->roleid, $shareroles, true)) {
                 return true;
             }
         }
     }
 
-    // Group membership.
-    if (!empty($share->coursegroups)) {
-        $sharegroups = explode(',', $share->coursegroups);
+    // Group membership. Only groups of the course the ePortfolio was shared with are taken into account.
+    $sharegroups = local_eportfolio_explode_ids($share->coursegroups);
+    if (!empty($sharegroups)) {
+        $coursegroups = groups_get_all_groups($share->courseid, 0, 0, 'g.id');
         foreach ($sharegroups as $gid) {
-            if (groups_is_member($gid, $userid)) {
+            if (isset($coursegroups[$gid]) && groups_is_member($gid, $userid)) {
                 return true;
             }
         }
     }
 
     return false;
+}
+
+/**
+ * Convert a stored list of ids to an array of integers.
+ *
+ * The lists are stored separated by ", ", some places read them separated by ",". Both are accepted.
+ *
+ * @param string|null $list
+ * @return int[]
+ */
+function local_eportfolio_explode_ids($list): array {
+    if ($list === null || trim((string) $list) === '') {
+        return [];
+    }
+
+    $ids = array_map('intval', explode(',', (string) $list));
+
+    return array_values(array_unique(array_filter($ids)));
 }

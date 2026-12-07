@@ -66,9 +66,6 @@ class edit_form extends \moodleform {
         $mform->addElement('hidden', 'contextid', $customdata['contextid']);
         $this->_form->setType('contextid', PARAM_INT);
 
-        $mform->addElement('hidden', 'eportid', $customdata['eportid']);
-        $this->_form->setType('eportid', PARAM_INT);
-
         $mform->addElement('hidden', 'contentid', $customdata['contentid']);
         $this->_form->setType('contentid', PARAM_INT);
 
@@ -95,14 +92,14 @@ class edit_form extends \moodleform {
 
         $editor = new h5peditor();
         $editor->set_content($customdata['contentid']);
-        $this->editor = $editor;
+        $this->h5peditor = $editor;
 
         $mformid = 'h5peditor';
         $mform->setAttributes(['id' => $mformid] + $mform->getAttributes());
 
         $this->set_display_vertical();
 
-        $this->editor->add_editor_to_form($mform);
+        $this->h5peditor->add_editor_to_form($mform);
 
         $mform->addElement('html', '<div class="divider my-5"></div>');
 
@@ -123,7 +120,7 @@ class edit_form extends \moodleform {
             unset($data->id);
         }
 
-        $h5pcontentid = $this->editor->save_content($data);
+        $h5pcontentid = $this->h5peditor->save_content($data);
 
         $factory = new factory();
         $h5pfs = $factory->get_framework();

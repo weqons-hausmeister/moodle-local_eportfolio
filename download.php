@@ -93,7 +93,8 @@ foreach ($downloadids as $did) {
     $fs = get_file_storage();
     $file = $fs->get_file_by_id($did);
 
-    if (!$file->is_directory()) {
+    // Skip entries whose file is missing.
+    if ($file && !$file->is_directory()) {
         $pathinzip = $file->get_filepath() . $file->get_filename();
         $zipwriter->add_file_from_stored_file($pathinzip, $file);
     }

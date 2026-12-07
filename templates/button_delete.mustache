@@ -33,7 +33,7 @@
     }
 }}
 
-<a href="{{deleteurl}}" class="mr-2" data-modal="confirmation" data-modal-title-str='["delete:header", "local_eportfolio"]'
-   data-modal-content-str='["delete:checkconfirm", "local_eportfolio", "{{title}}"]' data-modal-yes-button-str='["delete:confirm", "local_eportfolio"]'
+<a href="{{deleteurl}}" class="me-2" data-modal="confirmation" data-modal-title-str='["delete:header", "local_eportfolio"]'
+   data-modal-content-str='["delete:checkconfirm", "local_eportfolio", {{titlejson}}]' data-modal-yes-button-str='["delete:confirm", "local_eportfolio"]'
    data-modal-destination="{{deleteurl}}">
     {{#pix}} t/delete, core, {{#str}} overview:table:actions:delete, local_eportfolio {{/str}}{{/pix}}</a>

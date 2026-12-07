@@ -39,7 +39,6 @@ if (!has_capability('local/eportfolio:view_eport', context_system::instance())) 
 }
 
 $id = required_param('id', PARAM_INT);
-$contenturl = optional_param('contenturl', 0, PARAM_LOCALURL);
 $section = optional_param('section', '', PARAM_ALPHA);
 
 $context = context_system::instance();
@@ -65,14 +64,19 @@ $PAGE->add_body_class('limitedwith');
 $redirecturlindex = new moodle_url('/local/eportfolio/index.php');
 $redirecturlview = new moodle_url('/local/eportfolio/view.php', ['id' => $id, 'section' => $section]);
 
-if ($eport->fileid) {
-    $fs = get_file_storage();
-    $file = $fs->get_file_by_id($eport->fileid);
+// The content URL is always built from the file of the checked entry and never taken from the request.
+$fs = get_file_storage();
+$file = (!empty($eport->fileid)) ? $fs->get_file_by_id($eport->fileid) : false;
 
-    $contenturl = moodle_url::make_pluginfile_url($file->get_contextid(), $file->get_component(),
-            $file->get_filearea(), $file->get_itemid(), $file->get_filepath(),
-            $file->get_filename(), false);
+if (empty($file)) {
+    // The entry exists, but the file is missing.
+    redirect($redirecturlindex, get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
+            \core\output\notification::NOTIFY_ERROR);
 }
+
+$contenturl = moodle_url::make_pluginfile_url($file->get_contextid(), $file->get_component(),
+        $file->get_filearea(), $file->get_itemid(), $file->get_filepath(),
+        $file->get_filename(), false);
 
 if ($contenturl) {
 
@@ -117,7 +121,6 @@ if ($contenturl) {
 
     $customdata = [];
 
-    $customdata['eportid'] = $id;
     $customdata['contentid'] = $contentid;
     $customdata['contenturl'] = $contenturl;
     $customdata['returnurl'] = $returnurl;
@@ -140,24 +143,34 @@ if ($contenturl) {
             $fs = get_file_storage();
             $file = $fs->get_file_by_id($fileid);
 
+            if (empty($file)) {
+                redirect($redirecturlview, get_string('edit:error', 'local_eportfolio'), null,
+                        \core\output\notification::NOTIFY_ERROR);
+            }
+
             $filename = $file->get_filename();
 
             $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $file->get_pathnamehash()]);
 
             $data = new stdClass();
 
-            $data->id = $formdata->eportid;
+            // Always update the entry that was checked for ownership above, never an ID sent with the form.
+            $data->id = $eport->id;
             $data->title = $formdata->title;
             $data->description = $formdata->description;
             $data->fileid = $fileid;
-            $data->h5pid = $h5pfile->id;
+            $data->h5pid = (!empty($h5pfile)) ? $h5pfile->id : 0;
             $data->timemodified = time();
             $data->usermodified = $USER->id;
 
             if ($DB->update_record('local_eportfolio', $data)) {
 
-                // Check, if the file was shared.
-                $getshared = $DB->get_records('local_eportfolio_share', ['eportid' => $formdata->eportid]);
+                // Check, if the file was shared. Without the H5P record there is nothing to copy.
+                $getshared = [];
+                if (!empty($h5pfile)) {
+                    $getshared = $DB->get_records('local_eportfolio_share',
+                            ['eportid' => $eport->id, 'usermodified' => $USER->id]);
+                }
 
                 if (!empty($getshared)) {
 
@@ -168,8 +181,11 @@ if ($contenturl) {
 
                             $newh5p = new stdClass();
 
-                            // Get course context for the new file.
-                            $coursecontext = context_course::instance($sh->courseid);
+                            // Get course context for the new file. Skip shares of deleted courses.
+                            $coursecontext = context_course::instance($sh->courseid, IGNORE_MISSING);
+                            if (empty($coursecontext)) {
+                                continue;
+                            }
 
                             $newh5p->component = 'local_eportfolio';
                             $newh5p->contextid = $coursecontext->id; // Coursemodule context.
@@ -177,6 +193,9 @@ if ($contenturl) {
                             // First create a copy of the original h5p file in the right context!
                             $fs = get_file_storage();
                             $file = $fs->get_file_by_hash($h5pfile->pathnamehash);
+                            if (empty($file)) {
+                                continue;
+                            }
 
                             $itemid = file_get_unused_draft_itemid();
 
@@ -186,17 +205,21 @@ if ($contenturl) {
 
                             $filecontentcopy = $fs->create_file_from_storedfile($newh5p, $file);
 
-                            if (!empty($filecontentcopy)) {
-                                // Update fileidcontext in local_eportfolio_share and delete old context file.
-                                $oldfileidcontext = $sh->fileidcontext;
+                            if (empty($filecontentcopy)) {
+                                continue;
+                            }
 
-                                $update = $sh;
-                                $update->fileidcontext = $filecontentcopy->get_id();
+                            // Update fileidcontext in local_eportfolio_share and delete old context file.
+                            $oldfileidcontext = $sh->fileidcontext;
 
-                                $DB->update_record('local_eportfolio_share', $update);
+                            $update = $sh;
+                            $update->fileidcontext = $filecontentcopy->get_id();
 
-                                // Also delete old fileidcontext from files table.
-                                $oldcontextfile = $fs->get_file_by_id($oldfileidcontext);
+                            $DB->update_record('local_eportfolio_share', $update);
+
+                            // Also delete old fileidcontext from files table. It might be gone already.
+                            $oldcontextfile = (!empty($oldfileidcontext)) ? $fs->get_file_by_id($oldfileidcontext) : false;
+                            if ($oldcontextfile) {
                                 $oldcontextfile->delete();
                             }
 
@@ -224,6 +247,9 @@ if ($contenturl) {
                                     // Get the file we want to create a copy of.
                                     $fs = get_file_storage();
                                     $contentfile = $fs->get_file_by_id($h5pcontent->id);
+                                    if (empty($contentfile)) {
+                                        continue;
+                                    }
 
                                     $itemidcontent = $newh5pfileid;
 
@@ -268,6 +294,7 @@ if ($contenturl) {
                         ],
                 ])->trigger();
 
+                $redirecturlsave = $redirecturlview;
                 if (isset($formdata->save)) {
                     $redirecturlsave = new moodle_url('/local/eportfolio/edit.php', ['id' => $id, 'section' => $section]);
                 } else if (isset($formdata->saveandreturn)) {
