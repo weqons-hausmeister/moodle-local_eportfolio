@@ -49,23 +49,36 @@ $PAGE->set_context(context_user::instance($USER->id));
 $PAGE->set_title(get_string('create:header', 'local_eportfolio'));
 $PAGE->set_heading(get_string('create:header', 'local_eportfolio'));
 $PAGE->set_pagelayout('base');
-$PAGE->add_body_class('limitedwith');
 
 $redirecturl = new moodle_url('/local/eportfolio/index.php');
 
 if (empty($library)) {
     echo $OUTPUT->header();
-    echo $OUTPUT->box_start('generalbox');
-
     $libraries = \local_eportfolio\forms\contentselect::get_contenttype_types();
+    foreach ($libraries as $type) {
+        $type->featured = (strpos($type->key, 'H5P.Portfolio ') === 0);
+        $type->search = core_text::strtolower($type->typename);
+    }
+    // The content type Portfolio first, then by name.
+    usort($libraries, function($a, $b) {
+        return [$b->featured, core_text::strtolower($a->typename)] <=> [$a->featured, core_text::strtolower($b->typename)];
+    });
     $renderparams = [
+            'uniqid' => html_writer::random_id('epfpicker'),
+            'haslibraries' => !empty($libraries),
+            'emptystate' => [
+                    'iconkey' => 'b/h5p_library',
+                    'iconcomponent' => 'core',
+                    'h3' => true,
+                    'heading' => get_string('nocontenttypes', 'core_contentbank'),
+                    'hasactions' => false,
+            ],
             'libraries' => $libraries,
             'baseurl' => $url->out(false),
             'backurl' => $redirecturl->out(false),
     ];
     echo $OUTPUT->render_from_template('local_eportfolio/create_select', $renderparams);
-
-    echo $OUTPUT->box_end();
+    $PAGE->requires->js_call_amd('local_eportfolio/contenttype_picker', 'init', ['#' . $renderparams['uniqid']]);
     echo $OUTPUT->footer();
 
 } else {
@@ -102,10 +115,7 @@ if (empty($library)) {
 
 
                 // Trigger event for creating ePortfolio.
-                $filename = '';
-                if (!empty($eport->title)) {
-                    $filename = $eport->title;
-                }
+                $filename = (string) $fromform->title;
 
                 \local_eportfolio\event\eportfolio_created::create([
                         'objectid' => $fileid,

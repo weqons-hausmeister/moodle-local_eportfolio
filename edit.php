@@ -59,7 +59,6 @@ $PAGE->set_context(context_user::instance($USER->id));
 $PAGE->set_title(get_string('edit:header', 'local_eportfolio'));
 $PAGE->set_heading(get_string('edit:header', 'local_eportfolio'));
 $PAGE->set_pagelayout('base');
-$PAGE->add_body_class('limitedwith');
 
 $redirecturlindex = new moodle_url('/local/eportfolio/index.php');
 $redirecturlview = new moodle_url('/local/eportfolio/view.php', ['id' => $id, 'section' => $section]);

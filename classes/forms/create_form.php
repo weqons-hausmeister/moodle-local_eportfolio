@@ -104,7 +104,6 @@ class create_form extends \moodleform {
         $mform->addElement('textarea', 'description', get_string('uploadform:description', 'local_eportfolio'));
         $mform->setType('description', PARAM_TEXT);
 
-        $mform->addElement('html', '<div class="divider my-5"></div>');
 
         $this->h5peditor = new h5peditor();
 
@@ -129,7 +128,10 @@ class create_form extends \moodleform {
             $mform->addElement('cancel', 'cancel', get_string('back'));
         } else {
             $this->h5peditor->add_editor_to_form($mform);
+            // The buttons stay visible below the long H5P editor.
+            $mform->addElement('html', '<div class="epf-sticky-actions">');
             $this->add_action_buttons();
+            $mform->addElement('html', '</div>');
         }
     }
 

@@ -50,7 +50,6 @@ $PAGE->set_context($usercontext);
 $PAGE->set_title(get_string('uploadform:header', 'local_eportfolio'));
 $PAGE->set_heading(get_string('uploadform:header', 'local_eportfolio'));
 $PAGE->set_pagelayout('base');
-$PAGE->add_body_class('limitedwith');
 
 $filemaxbytes = local_eportfolio_get_upload_max_file_size();
 

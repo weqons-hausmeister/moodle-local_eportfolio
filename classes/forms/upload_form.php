@@ -77,7 +77,11 @@ class upload_form extends moodleform {
 
             foreach ($searchcourses as $sco) {
                 $course = $DB->get_record('course', ['id' => $sco]);
-                $courses[$course->id] = $course->fullname . "<br>";
+                $coursecontext = ($course) ? \context_course::instance($course->id, IGNORE_MISSING) : null;
+                if ($coursecontext) {
+                    $courses[$course->id] = format_string($course->fullname, true,
+                            ['context' => $coursecontext, 'escape' => false]);
+                }
             }
 
             $options = [

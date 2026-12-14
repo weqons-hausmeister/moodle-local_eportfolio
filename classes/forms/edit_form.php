@@ -75,20 +75,12 @@ class edit_form extends \moodleform {
         $mform->addElement('hidden', 'returnurl', $customdata['returnurl']);
         $this->_form->setType('returnurl', PARAM_LOCALURL);
 
-        // Add additional action buttons above the form.
-        $mform->addGroup($buttonarray, 'buttonar', '', [' '], false);
-        $mform->addElement('html', '<div class="divider my-5"></div>');
-
-        $mform->addElement('html', '<h2>' . get_string('contenteditor', 'local_eportfolio') . '</h2>');
-
         $mform->addElement('text', 'title', get_string('uploadform:title', 'local_eportfolio'));
         $mform->setType('title', PARAM_TEXT);
         $mform->addRule('title', get_string('form:field:required', 'local_eportfolio'), 'required', '', 'client');
 
         $mform->addElement('textarea', 'description', get_string('uploadform:description', 'local_eportfolio'));
         $mform->setType('description', PARAM_TEXT);
-
-        $mform->addElement('html', '<div class="divider my-5"></div>');
 
         $editor = new h5peditor();
         $editor->set_content($customdata['contentid']);
@@ -101,9 +93,10 @@ class edit_form extends \moodleform {
 
         $this->h5peditor->add_editor_to_form($mform);
 
-        $mform->addElement('html', '<div class="divider my-5"></div>');
-
+        // The buttons stay visible below the long H5P editor.
+        $mform->addElement('html', '<div class="epf-sticky-actions">');
         $mform->addGroup($buttonarray, 'buttonar', '', [' '], false);
+        $mform->addElement('html', '</div>');
     }
 
     /**

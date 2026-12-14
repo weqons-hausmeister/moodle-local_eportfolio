@@ -11,53 +11,62 @@
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
     GNU General Public License for more details.
 
-    You should have received a copy of the GNU General Public Licensebllsdsadfasfd
+    You should have received a copy of the GNU General Public License
     along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 }}
 {{!
-    @template local_eportfolio/share
+    @template local_eportfolio/create_select
 
-    Template purpose and description.
-
-    Classes required for JS:
-    * none
+    Selection of the H5P content type for a new ePortfolio: searchable grid of tiles.
 
     Data attributes required for JS:
-    * none
+    * data-region="epf-picker-search", data-region="epf-picker-item", data-search, data-region="epf-picker-empty"
 
     Context variables required for this template:
-    * none
+    * uniqid, baseurl, backurl, haslibraries
+    * libraries - list of {typename, typeicon, typeeditorparams, featured, search}
 
     Example context (json):
     {
+        "uniqid": "epfpicker1",
+        "baseurl": "#",
+        "backurl": "#",
+        "haslibraries": true,
+        "libraries": [
+            {"typename": "Portfolio", "typeicon": "", "typeeditorparams": "library=H5P.Portfolio 1.0", "featured": true,
+             "search": "portfolio"},
+            {"typename": "Course Presentation", "typeicon": "", "typeeditorparams": "library=H5P.CoursePresentation 1.25",
+             "featured": false, "search": "course presentation"}
+        ]
     }
 }}
-
-<div class="mx-auto" style="max-width: 960px;">
-    <h2>{{#str}}contenteditor, local_eportfolio{{/str}}</h2>
-    <div class="mx-auto mt-3">
-        <div class="btn-group me-1" role="group">
-            <button type="button" class="btn btn-primary dropdown-toggle" data-bs-toggle="dropdown" data-action="{{name}}-content"
-                    aria-haspopup="true" aria-expanded="false" {{^libraries}}title="{{#str}}nocontenttypes, core_contentbank{{/str}}"
-                    disabled{{/libraries}}>
-                {{#str}}create:library, local_eportfolio{{/str}}
-            </button>
-            <div class="dropdown-menu dropdown-scrollable dropdown-menu-end" style="max-height: 320px; overflow-x: hidden;">
-                <h6 class="dropdown-header">{{#str}}h5plibraries, local_eportfolio{{/str}}</h6>
-                {{#libraries}}
-                    <a class="dropdown-item icon-size-4" href="{{{ baseurl }}}?{{{ typeeditorparams }}}">
-                        {{#typeicon}}
-                            <img alt="" class="icon" src="{{{ typeicon }}}">
-                        {{/typeicon}}
-                        {{^typeicon}}
-                            {{#pix}} b/h5p_library, core {{/pix}}
-                        {{/typeicon}} {{ typename }}
-                    </a>
-                {{/libraries}}
+<div class="epf epf-picker" id="{{uniqid}}">
+    <a href="{{backurl}}" class="btn btn-link epf-detail__back">{{#pix}}t/left, core{{/pix}}{{#str}}view:eportfolio:button:backtoeportfolio, local_eportfolio{{/str}}</a>
+    <h2 class="h4">{{#str}}create:picker:title, local_eportfolio{{/str}}</h2>
+    {{#haslibraries}}
+        <div class="epf-toolbar">
+            <div class="epf-toolbar__search">
+                <label for="{{uniqid}}-q" class="visually-hidden">{{#str}}create:picker:search, local_eportfolio{{/str}}</label>
+                <span class="epf-toolbar__search-icon" aria-hidden="true">{{#pix}}a/search, core{{/pix}}</span>
+                <input type="search" class="form-control" id="{{uniqid}}-q" data-region="epf-picker-search"
+                       placeholder="{{#str}}create:picker:search, local_eportfolio{{/str}}" autocomplete="off" hidden>
             </div>
         </div>
-        <a href="{{backurl}}" class="btn btn-secondary">
-            {{#str}}back{{/str}}
-        </a>
-    </div>
+        <ul class="epf-picker__grid" role="list">
+            {{#libraries}}
+                <li data-region="epf-picker-item" data-search="{{search}}">
+                    <a class="epf-picker__tile{{#featured}} epf-picker__tile--featured{{/featured}}" href="{{{baseurl}}}?{{typeeditorparams}}">
+                        {{#typeicon}}<img alt="" src="{{{typeicon}}}" loading="lazy">{{/typeicon}}
+                        {{^typeicon}}{{#pix}}b/h5p_library, core{{/pix}}{{/typeicon}}
+                        <span class="flex-grow-1">{{typename}}</span>
+                        {{#featured}}<span class="badge rounded-pill text-bg-secondary">{{#str}}create:picker:recommended, local_eportfolio{{/str}}</span>{{/featured}}
+                    </a>
+                </li>
+            {{/libraries}}
+        </ul>
+        <p class="text-body-secondary mt-3" data-region="epf-picker-empty" aria-live="polite" hidden>{{#str}}overview:noresults:title, local_eportfolio{{/str}}</p>
+    {{/haslibraries}}
+    {{^haslibraries}}
+        {{#emptystate}}{{> local_eportfolio/empty_state}}{{/emptystate}}
+    {{/haslibraries}}
 </div>
