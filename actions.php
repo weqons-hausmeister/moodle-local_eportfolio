@@ -25,6 +25,8 @@
 require('../../config.php');
 require_once('locallib.php');
 
+use local_eportfolio\local\eportfolio_manager;
+
 $id = required_param('id', PARAM_INT);  // Entry ID.
 $action = required_param('action', PARAM_ALPHA);
 $sesskey = required_param('sesskey', PARAM_ALPHANUM);
@@ -47,6 +49,13 @@ if (!has_capability('local/eportfolio:view_eport', context_system::instance())) 
 
 require_sesskey();
 
+$confirm = optional_param('confirm', 0, PARAM_BOOL);
+
+// Only known sections are used for the way back.
+if (!in_array($section, ['my', 'myshares', 'myshared', 'mygrade', 'shared', 'grade', 'template'], true)) {
+    $section = 'my';
+}
+
 $urlparams = [
         'id' => $id,
         'sesskey' => $sesskey,
@@ -66,161 +75,130 @@ $PAGE->set_context(context_user::instance($USER->id));
 $PAGE->set_title(get_string('actions:header', 'local_eportfolio'));
 $PAGE->set_heading(get_string('actions:header', 'local_eportfolio'));
 $PAGE->set_pagelayout('base');
-$PAGE->add_body_class('limitedwith');
 
 $redirecturl = new moodle_url('/local/eportfolio/index.php', ['section' => $section]);
 
+
+/**
+ * Show a confirmation page. The action is only performed with confirm=1 (POST with sesskey).
+ *
+ * The overview asks in a dialog when JavaScript is available. This page is the fallback without JavaScript,
+ * so that no link performs an action without asking first.
+ *
+ * @param moodle_url $url
+ * @param moodle_url $cancelurl
+ * @param string $heading
+ * @param string $message
+ * @param string $buttonlabel
+ * @param bool $danger
+ */
+function local_eportfolio_actions_confirm(moodle_url $url, moodle_url $cancelurl, string $heading, string $message,
+        string $buttonlabel, bool $danger) {
+    global $OUTPUT, $PAGE;
+
+    $PAGE->set_title($heading);
+    $continueurl = new moodle_url($url, ['confirm' => 1]);
+    $continue = new single_button($continueurl, $buttonlabel, 'post',
+            $danger ? single_button::BUTTON_DANGER : single_button::BUTTON_PRIMARY);
+    $cancel = new single_button($cancelurl, get_string('cancel'), 'get');
+
+    echo $OUTPUT->header();
+    echo $OUTPUT->confirm($message, $continue, $cancel, ['confirmtitle' => $heading]);
+    echo $OUTPUT->footer();
+    die();
+}
+
+/**
+ * Title of an ePortfolio entry for the confirmation, plain text.
+ *
+ * @param stdClass $entry record of local_eportfolio or local_eportfolio_share
+ * @param string $fileidfield field with the file id
+ * @return string
+ */
+function local_eportfolio_actions_title(stdClass $entry, string $fileidfield): string {
+    if (!empty($entry->title)) {
+        return format_string($entry->title);
+    }
+    $file = (!empty($entry->$fileidfield)) ? get_file_storage()->get_file_by_id($entry->$fileidfield) : false;
+    return ($file) ? s($file->get_filename()) : get_string('na', 'local_eportfolio');
+}
+
 if ($action === 'undo') {
 
-    // Check, if user can access the ePortfolio before any further processing.
-    $eport = $DB->get_record('local_eportfolio_share', ['id' => $id, 'usermodified' => $USER->id]);
-
-    if (empty($eport)) {
-        // No file found or user is not allowed to access the file.
+    // Check, if user can access the share before any further processing.
+    try {
+        $eport = eportfolio_manager::get_own_share($id, $USER->id);
+    } catch (moodle_exception $e) {
         redirect(new moodle_url('/local/eportfolio/index.php'),
                 get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null, \core\output\notification::NOTIFY_ERROR);
     }
 
-    // First delete the shared file from course context.
-    // The file might be gone already (e.g. the course was deleted), the share entry is removed anyway.
-    $fs = get_file_storage();
-    $file = (!empty($eport->fileidcontext)) ? $fs->get_file_by_id($eport->fileidcontext) : false;
-
-    // Keep the name for the event before the file is deleted.
-    $filename = (!empty($eport->title)) ? $eport->title : '';
-
-    if ($file) {
-        if ($filename === '') {
-            $filename = $file->get_filename();
+    if (!$confirm) {
+        $course = get_string('na', 'local_eportfolio');
+        $courserecord = $DB->get_record('course', ['id' => $eport->courseid], 'id, fullname, shortname');
+        if ($courserecord) {
+            $course = format_string($courserecord->fullname, true, ['context' => context_course::instance($courserecord->id)]);
         }
-
-        // Delete the file from H5P-Table.
-        $pathnamehash = $file->get_pathnamehash();
-
-        $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $pathnamehash]);
-
-        if ($h5pfile) {
-            $DB->delete_records('h5p', ['id' => $h5pfile->id]);
-        }
-
-        // Now delete the file.
-        $file->delete();
+        local_eportfolio_actions_confirm($url, $redirecturl, get_string('undo:confirm:title', 'local_eportfolio'),
+                get_string('undo:confirm:message', 'local_eportfolio',
+                        ['title' => local_eportfolio_actions_title($eport, 'fileidcontext'), 'course' => $course]),
+                get_string('overview:action:unshare', 'local_eportfolio'), true);
     }
 
-    if ($DB->delete_records('local_eportfolio_share', ['id' => $eport->id])) {
-
-        // Trigger event for withdrawing sharing of ePortfolio.
-        \local_eportfolio\event\eportfolio_shared::create([
-                'objectid' => $eport->fileid,
-                'other' => [
-                        'description' => get_string('event:eportfolio:undo', 'local_eportfolio',
-                                ['userid' => $USER->id, 'filename' => $filename, 'fileid' => $eport->fileid]),
-                ],
-        ])->trigger();
-
-        redirect($redirecturl, get_string('undo:success', 'local_eportfolio'),
-                null, \core\output\notification::NOTIFY_SUCCESS);
-
-    } else {
-
+    try {
+        eportfolio_manager::unshare($id, $USER->id);
+    } catch (moodle_exception $e) {
         redirect($redirecturl, get_string('undo:error', 'local_eportfolio'),
                 null, \core\output\notification::NOTIFY_ERROR);
     }
 
+    redirect($redirecturl, get_string('undo:success', 'local_eportfolio'),
+            null, \core\output\notification::NOTIFY_SUCCESS);
 }
 
 if ($action === 'delete') {
 
     // Check, if user can access the ePortfolio before any further processing.
-    $eport = $DB->get_record('local_eportfolio', ['id' => $id, 'usermodified' => $USER->id]);
-
-    if (empty($eport)) {
-        // No file found or user is not allowed to access the file.
+    try {
+        $eport = eportfolio_manager::get_own_eportfolio($id, $USER->id);
+    } catch (moodle_exception $e) {
         redirect(new moodle_url('/local/eportfolio/index.php'),
                 get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null, \core\output\notification::NOTIFY_ERROR);
     }
 
-    // Second, check, if the file was shared.
-    // Note, we can only delete files, which were shared for view or as template.
-    // Shared files for grading can only be deleted in the activity by the "gradingteacher".
-    $eportshared = $DB->get_records('local_eportfolio_share', ['eportid' => $eport->id]);
-
-    if ($eportshared) {
-        foreach ($eportshared as $es) {
-
-            // Note, we can only delete files, which were shared for view or as template.
-            // Shared files for grading can only be deleted in the activity by the "gradingteacher".
-            if ($es->shareoption === 'grade') {
-                $updatedata = $es;
-                $updatedata->fileid = '0';
-                $updatedata->eportid = '0';
-
-                $DB->update_record('local_eportfolio_share', $updatedata);
-
-            } else {
-                // Delete the shared file from course context. It might be gone already.
-                $fs = get_file_storage();
-                $sharedfile = (!empty($es->fileidcontext)) ? $fs->get_file_by_id($es->fileidcontext) : false;
-                if ($sharedfile) {
-                    $sharedfile->delete();
-                }
-
-                // Delete the entry in eportfolio_share table.
-                $DB->delete_records('local_eportfolio_share', ['id' => $es->id]);
-            }
+    if (!$confirm) {
+        $title = local_eportfolio_actions_title($eport, 'fileid');
+        $message = get_string('delete:confirm:message', 'local_eportfolio', $title);
+        $sharecount = eportfolio_manager::count_removable_shares($eport->id);
+        if ($sharecount) {
+            $message .= ' ' . get_string('delete:confirm:shares', 'local_eportfolio', $sharecount);
         }
+        local_eportfolio_actions_confirm($url, $redirecturl, get_string('delete:confirm:title', 'local_eportfolio', $title),
+                $message, get_string('delete'), true);
     }
 
-    // Now delete the main file.
-    // The file might be gone already, the entry is removed anyway.
-    $fs = get_file_storage();
-    $file = (!empty($eport->fileid)) ? $fs->get_file_by_id($eport->fileid) : false;
-
-    // Keep the name for the event before the file is deleted.
-    $filename = (!empty($eport->title)) ? $eport->title : '';
-
-    if ($file) {
-        if ($filename === '') {
-            $filename = $file->get_filename();
-        }
-
-        // We use the pathnamehash to get the H5P file.
-        $pathnamehash = $file->get_pathnamehash();
-
-        $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $pathnamehash]);
-
-        // If H5P, delete it from the H5P table as well.
-        // Note: H5P will create an entry when the file was viewed for the first time.
-        if ($h5pfile) {
-            $DB->delete_records('h5p', ['id' => $h5pfile->id]);
-            // Also delete from files where context = 1, itemid = h5p id component core_h5p, filearea content.
-            $fs->delete_area_files('1', 'core_h5p', 'content', $h5pfile->id);
-        }
-
-        // Finally delete the selected file.
-        $file->delete();
-    }
-
-    if ($DB->delete_records('local_eportfolio', ['id' => $eport->id])) {
-
-        // Trigger event for deleting the ePortfolio.
-        \local_eportfolio\event\eportfolio_deleted::create([
-                'objectid' => $eport->fileid,
-                'other' => [
-                        'description' => get_string('event:eportfolio:deleted', 'local_eportfolio',
-                                ['userid' => $USER->id, 'filename' => $filename,
-                                        'itemid' => $eport->fileid]),
-                ],
-        ])->trigger();
-
-        redirect($redirecturl, get_string('delete:success', 'local_eportfolio'),
-                null, \core\output\notification::NOTIFY_SUCCESS);
-
-    } else {
+    try {
+        eportfolio_manager::delete($id, $USER->id);
+    } catch (moodle_exception $e) {
         redirect($redirecturl, get_string('delete:error', 'local_eportfolio'),
                 null, \core\output\notification::NOTIFY_ERROR);
-
     }
+
+    redirect($redirecturl, get_string('delete:success', 'local_eportfolio'),
+            null, \core\output\notification::NOTIFY_SUCCESS);
+}
+
+if ($action == 'reuse' && !$confirm) {
+    $eport = $DB->get_record('local_eportfolio_share', ['id' => $id, 'shareoption' => 'template']);
+
+    if (empty($eport) || !local_eportfolio_user_can_view_share($eport, $USER->id)) {
+        redirect(new moodle_url('/local/eportfolio/index.php'),
+                get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null, \core\output\notification::NOTIFY_ERROR);
+    }
+
+    local_eportfolio_actions_confirm($url, $redirecturl, get_string('use:template:header', 'local_eportfolio'),
+            get_string('use:template:confirm:message', 'local_eportfolio', local_eportfolio_actions_title($eport, 'fileidcontext')),
+            get_string('overview:action:usetemplate', 'local_eportfolio'), false);
 }
 
 if ($action == 'reuse') {
