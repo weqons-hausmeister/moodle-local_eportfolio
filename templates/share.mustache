@@ -11,35 +11,96 @@
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
     GNU General Public License for more details.
 
-    You should have received a copy of the GNU General Public Licensebllsdsadfasfd
+    You should have received a copy of the GNU General Public License
     along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 }}
 {{!
     @template local_eportfolio/share
 
-    Template purpose and description.
-
-    Classes required for JS:
-    * none
+    Share wizard: step indicator, form, live summary (step 2, shown by JavaScript) and the existing shares.
 
     Data attributes required for JS:
-    * none
+    * data-region="epf-sharesummary", data-region="epf-summarylist"
 
     Context variables required for this template:
-    * none
+    * title - title of the ePortfolio
+    * backurl - overview
+    * steps - list of {number, label, current, done}
+    * step1, step2 - current step
+    * coursename, changecourseurl - step 2
+    * form - HTML of the form
+    * hasshares, shares - list of {course, type, typelabel, unshareurl}
 
     Example context (json):
     {
+        "title": "Internship report",
+        "backurl": "#",
+        "steps": [
+            {"number": 1, "label": "Select course", "current": false, "done": true},
+            {"number": 2, "label": "Sharing options", "current": true, "done": false}
+        ],
+        "step2": true,
+        "coursename": "Nursing 2",
+        "changecourseurl": "#",
+        "form": "<form></form>",
+        "hasshares": true,
+        "shares": [{"course": "Nursing 1", "type": "share", "typelabel": "For viewing", "unshareurl": "#"}]
     }
 }}
+<div class="epf epf-share">
+    <a href="{{backurl}}" class="btn btn-link epf-detail__back">{{#pix}}t/left, core{{/pix}}{{#str}}view:eportfolio:button:backtoeportfolio, local_eportfolio{{/str}}</a>
 
-<div class="container-fluid">
-    <div class="row mt-3 mb-3">
-        <div class="col">
-            {{#alreadyshared}}
-                {{>local_eportfolio/alreadysharedwith}}
-            {{/alreadyshared}}
-            {{{renderform}}}
+    <h2 class="h4 mb-3">{{title}}</h2>
+
+    <ol class="epf-stepper" aria-label="{{#str}}sharing:progress, local_eportfolio{{/str}}">
+        {{#steps}}
+            <li class="epf-stepper__step{{#done}} is-done{{/done}}" {{#current}}aria-current="step"{{/current}}>
+                <span class="epf-stepper__marker" aria-hidden="true">{{#done}}{{#pix}}e/tick, core{{/pix}}{{/done}}{{^done}}{{number}}{{/done}}</span>
+                <span class="epf-stepper__label">
+                    {{label}}
+                    {{#done}}<span class="visually-hidden">({{#str}}sharing:progress:done, local_eportfolio{{/str}})</span>{{/done}}
+                </span>
+            </li>
+        {{/steps}}
+    </ol>
+
+    <div class="row g-4">
+        <div class="col-lg-8">
+            {{#step2}}
+                <p class="mb-3">
+                    {{#str}}sharing:form:sharedcourses, local_eportfolio{{/str}}: <strong>{{coursename}}</strong>
+                    {{#changecourseurl}}<a href="{{changecourseurl}}" class="ms-2">{{#str}}sharing:changecourse, local_eportfolio{{/str}}</a>{{/changecourseurl}}
+                </p>
+            {{/step2}}
+            {{#step1}}
+                <p class="text-body-secondary">{{#str}}sharing:form:courseselection:desc, local_eportfolio{{/str}}</p>
+            {{/step1}}
+            {{{form}}}
+        </div>
+        <div class="col-lg-4">
+            {{#step2}}
+            <section class="epf-panel epf-summary" data-region="epf-sharesummary" aria-labelledby="epf-summary-title" hidden>
+                <h3 class="epf-panel__title" id="epf-summary-title">{{#str}}sharing:summary, local_eportfolio{{/str}}</h3>
+                <dl class="mb-0" data-region="epf-summarylist"></dl>
+            </section>
+            {{/step2}}
+            <section class="epf-panel" aria-labelledby="epf-shared-title">
+                <h3 class="epf-panel__title" id="epf-shared-title">{{#str}}sharing:alreadyshared:info, local_eportfolio{{/str}}</h3>
+                {{#hasshares}}
+                <ul class="epf-sharelist">
+                    {{#shares}}
+                        <li>
+                            <span class="epf-chip epf-chip--{{type}}"><span class="epf-chip__text">{{typelabel}}</span></span>
+                            <span class="flex-grow-1">{{course}}</span>
+                            {{#unshareurl}}<a href="{{unshareurl}}" class="small">{{#str}}overview:action:unshare, local_eportfolio{{/str}}</a>{{/unshareurl}}
+                        </li>
+                    {{/shares}}
+                </ul>
+                {{/hasshares}}
+                {{^hasshares}}
+                    <p class="text-body-secondary mb-0">{{#str}}sharing:alreadyshared:none, local_eportfolio{{/str}}</p>
+                {{/hasshares}}
+            </section>
         </div>
     </div>
 </div>

@@ -24,12 +24,8 @@
 
 require_once('../../config.php');
 require_once('locallib.php');
-require_once('classes/forms/sharing_form_1.php');
-require_once('classes/forms/sharing_form_2.php');
-require_once('classes/forms/sharing_form_3.php');
-require_once('classes/forms/sharing_form_4.php');
-require_once($CFG->dirroot . '/course/modlib.php');
-require_once($CFG->dirroot . '/mod/h5pactivity/lib.php');
+require_once('classes/forms/share_course_form.php');
+require_once('classes/forms/share_options_form.php');
 
 // First check, if user is logged in before accessing this page.
 require_login();
@@ -47,384 +43,281 @@ if (!has_capability('local/eportfolio:view_eport', context_system::instance())) 
 }
 
 $id = required_param('id', PARAM_INT);
+$courseid = optional_param('course', 0, PARAM_INT);
+$changecourse = optional_param('changecourse', 0, PARAM_BOOL);
+
+$overviewurl = new moodle_url('/local/eportfolio/index.php');
 
 // Check, if user can access the ePortfolio before any further processing.
 $eport = $DB->get_record('local_eportfolio', ['id' => $id, 'usermodified' => $USER->id]);
 
 if (empty($eport)) {
     // No file found or user is not allowed to access the file.
-    redirect(new moodle_url('/local/eportfolio/index.php'),
-            get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null, \core\output\notification::NOTIFY_ERROR);
+    redirect($overviewurl, get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
+            \core\output\notification::NOTIFY_ERROR);
 }
 
-$cache = cache::make_from_params(cache_store::MODE_SESSION, 'local_eportfolio', 'sharing');
+$config = get_config('local_eportfolio');
 
-// Reset session in case form was reopened, but already used.
-$referer = $_SERVER['HTTP_REFERER'];
-// Codechecker error: The function str_contains() is not present in PHP version 7.4 or earlier.
-if (!str_contains($referer, 'share.php')) {
-    $cache->purge();
+// Courses marked as ePortfolio course, in which the user is enrolled as student or grading teacher.
+$roleids = array_merge(explode(',', (string) $config->studentroles), explode(',', (string) $config->gradingteacher));
+$courses = [];
+foreach (array_unique(local_eportfolio_get_eportfolio_courses($roleids)) as $cid) {
+    $coursecontext = context_course::instance($cid, IGNORE_MISSING);
+    $course = ($coursecontext) ? $DB->get_record('course', ['id' => $cid], 'id, fullname') : false;
+    if ($course) {
+        $courses[(int) $course->id] = format_string($course->fullname, true, ['context' => $coursecontext,
+                'escape' => false]);
+    }
+}
+core_collator::asort($courses);
+
+if (empty($courses)) {
+    redirect($overviewurl, get_string('sharing:form:step:nocourseselection', 'local_eportfolio'),
+            null, \core\output\notification::NOTIFY_ERROR);
 }
 
-// Let's save the data to the current session. Maybe there is a better way.
-$cache->set('id', $id);
-
-if ($laststep = $cache->get('step')) {
-    $step = $laststep;
-} else {
-    $step = '0';
+// Only offered courses. With only one course, step 1 is skipped.
+if (!isset($courses[$courseid])) {
+    $courseid = 0;
+}
+if (!$courseid && !$changecourse && count($courses) === 1) {
+    $courseid = (int) array_key_first($courses);
+}
+if ($changecourse) {
+    $courseid = 0;
 }
 
-// Build the URL.
-$params = [
-        'id' => $id,
-        'step' => $step,
-];
+$urlparams = ['id' => $id];
+if ($courseid) {
+    $urlparams['course'] = $courseid;
+}
+$url = new moodle_url('/local/eportfolio/share.php', $urlparams);
 
-$url = new moodle_url('/local/eportfolio/share.php', $params);
-
-$context = context_user::instance($USER->id);
+$title = (!empty($eport->title)) ? $eport->title : get_string('overview:untitled', 'local_eportfolio');
 
 $PAGE->set_url($url);
-$PAGE->set_context($context);
-$PAGE->set_title(get_string('sharing:header', 'local_eportfolio'));
+$PAGE->set_context(context_user::instance($USER->id));
+$PAGE->set_title(get_string('sharing:pagetitle', 'local_eportfolio', format_string($title)));
 $PAGE->set_heading(get_string('sharing:header', 'local_eportfolio'));
 $PAGE->set_pagelayout('base');
-$PAGE->add_body_class('limitedwith');
 
-$mform1 = new sharing_form_1($url);
+$data = new stdClass();
+$data->title = $title;
+$data->backurl = $overviewurl->out(false);
 
-if ($step == '0') {
-    // Sharing_form_1.php
-    // Select course.
+if (!$courseid) {
+    // Step 1: select the course.
+    $mform = new share_course_form($url, ['id' => $id, 'courses' => $courses]);
 
-    if ($formdata1 = $mform1->is_cancelled()) {
-
-        $cache->purge();
-
-        $redirecturl = new moodle_url('/local/eportfolio/index.php');
-        redirect($redirecturl, get_string('uploadform:cancelled', 'local_eportfolio'), null,
+    if ($mform->is_cancelled()) {
+        redirect($overviewurl, get_string('uploadform:cancelled', 'local_eportfolio'), null,
                 \core\output\notification::NOTIFY_WARNING);
-
-    } else if ($formdata1 = $mform1->get_data()) {
-
-        $cache->set('sharedcourse', $formdata1->sharedcourse);
-        $cache->set('step', '1');
-
-        redirect(new moodle_url('/local/eportfolio/share.php', ['id' => $id]));
-
-    } else {
-        $renderform = $mform1->render();
+    } else if ($formdata = $mform->get_data()) {
+        redirect(new moodle_url('/local/eportfolio/share.php', ['id' => $id, 'course' => (int) $formdata->course]));
     }
-}
 
-if ($step == '1') {
-    // Sharing_form_2.php
-    // Select share option.
+    $data->step1 = true;
+} else {
+    // Step 2: type, activity, audience and end date.
+    $coursecontext = context_course::instance($courseid);
+    $isgradingteacher = local_eportfolio_is_grading_teacher($config, $coursecontext);
 
-    $sharedcourse = $cache->get('sharedcourse', '1');
-    $id = $cache->get('id', '1');
-
-    $customdata['sharedcourse'] = $sharedcourse;
-
-    $mform2 = new sharing_form_2($url, $customdata);
-
-    if ($formdata2 = $mform2->is_cancelled()) {
-
-        $cache->purge();
-
-        $redirecturl = new moodle_url('/local/eportfolio/index.php');
-        redirect($redirecturl, get_string('uploadform:cancelled', 'local_eportfolio'), null,
-                \core\output\notification::NOTIFY_WARNING);
-
-    } else if ($formdata2 = $mform2->get_data()) {
-
-        $cache->set('shareoption', $formdata2->shareoption);
-
-        if (!empty($formdata2->shareendenabled)) {
-            $cache->set('shareend', $formdata2->shareend);
-            $cache->set('shareendenabled', $formdata2->shareendenabled);
-        }
-
-        $cache->set('cmid', '');
-        $cache->set('instanceid', '');
-
-        if ($formdata2->shareoption === 'grade') {
-            $coursemodules = local_eportfolio_get_eportfolio_cm($sharedcourse);
-
-            if (count($coursemodules) == '1') {
-                // Only one activity available. Will be set in case of share option = grade.
-                $cache->set('cmid', $coursemodules[0]->id);
-                $cache->set('instanceid', $coursemodules[0]->instance);
-                $cache->set('step', '3');
-            } else {
-                $cache->set('step', '2');
+    $cms = [];
+    $coursemodules = local_eportfolio_get_eportfolio_cm($courseid);
+    if (!empty($coursemodules)) {
+        $modinfo = get_fast_modinfo($courseid);
+        foreach ($coursemodules as $cmod) {
+            if (!empty($cmod->canaccess)) {
+                $cms[(int) $cmod->id] = $modinfo->get_cm($cmod->id)->name;
             }
-        } else {
-            $cache->set('step', '3');
         }
-
-        redirect(new moodle_url('/local/eportfolio/share.php', ['id' => $id]));
-
-    } else {
-        $renderform = $mform2->render();
     }
-}
 
-if ($step == '2') {
-    // Sharing_form_3.php
-    // Only, shareoption = grade and more than one activity is available.
-
-    $sharedcourse = $cache->get('sharedcourse', '1');
-    $id = $cache->get('id', '1');
-
-    $customdata['sharedcourse'] = $sharedcourse;
-
-    $mform3 = new sharing_form_3($url, $customdata);
-
-    if ($formdata3 = $mform3->is_cancelled()) {
-        $cache->purge();
-
-        $redirecturl = new moodle_url('/local/eportfolio/index.php');
-        redirect($redirecturl, get_string('uploadform:cancelled', 'local_eportfolio'), null,
-                \core\output\notification::NOTIFY_WARNING);
-
-    } else if ($formdata3 = $mform3->get_data()) {
-
-        $cache->set('cmid', $formdata3->activitygrade);
-        $cache->set('step', '3');
-
-        redirect(new moodle_url('/local/eportfolio/share.php', ['id' => $id]));
-
-    } else {
-        $renderform = $mform3->render();
+    $users = [];
+    $graders = [];
+    if (empty($config->disableuserselection)) {
+        $users = local_eportfolio_get_course_user_to_share($courseid) ?? [];
+        foreach ($users as $uid => $name) {
+            if (local_eportfolio_is_grading_teacher($config, $coursecontext, $uid)) {
+                $graders[$uid] = $name;
+            }
+        }
+        core_collator::asort($users);
+        core_collator::asort($graders);
     }
-}
 
-if ($step == '3') {
-    // Sharing_form_4.php
+    $existing = [];
+    foreach ($DB->get_records('local_eportfolio_share', ['usermodified' => $USER->id, 'courseid' => $courseid,
+            'fileid' => $eport->fileid]) as $share) {
+        $existing[$share->shareoption] = true;
+    }
 
-    $sharedcourse = $cache->get('sharedcourse');
-    $shareoption = $cache->get('shareoption');
-    $shareend = $cache->get('shareend');
-    $shareendenabled = $cache->get('shareendenabled');
-    $cmid = $cache->get('cmid');
-    $id = $cache->get('id');
+    $customdata = [
+        'id' => $id,
+        'course' => $courseid,
+        'shareoptions' => ['share' => true, 'grade' => !empty($cms), 'template' => $isgradingteacher],
+        'cms' => $cms,
+        'roles' => local_eportfolio_get_course_roles_to_share($courseid, 'share'),
+        'graderroles' => local_eportfolio_get_course_roles_to_share($courseid, 'grade'),
+        'users' => $users,
+        'graders' => $graders,
+        'groups' => local_eportfolio_get_course_groups_to_share($courseid),
+        'existing' => $existing,
+        'backurl' => (count($courses) > 1) ? new moodle_url('/local/eportfolio/share.php',
+                ['id' => $id, 'changecourse' => 1]) : null,
+    ];
 
-    $customdata['sharedcourse'] = $sharedcourse;
-    $customdata['shareoption'] = $shareoption;
+    $mform = new share_options_form($url, $customdata);
 
-    $mform4 = new sharing_form_4($url, $customdata);
-
-    if ($formdata4 = $mform4->is_cancelled()) {
-
-        $cache->purge();
-
-        $redirecturl = new moodle_url('/local/eportfolio/index.php');
-        redirect($redirecturl, get_string('uploadform:cancelled', 'local_eportfolio'), null,
+    if ($mform->is_cancelled()) {
+        redirect($overviewurl, get_string('uploadform:cancelled', 'local_eportfolio'), null,
                 \core\output\notification::NOTIFY_WARNING);
-
-    } else if ($formdata4 = $mform4->get_data()) {
-
-        $eport = $DB->get_record('local_eportfolio', ['id' => $id, 'usermodified' => $USER->id]);
+    } else if ($formdata = $mform->get_data()) {
+        $share = $mform->get_share_data($formdata);
 
         $data = new stdClass();
 
         $data->eportid = $eport->id;
         $data->title = $eport->title;
-        $data->courseid = $cache->get('sharedcourse');
-        $data->cmid = '0';
+        $data->courseid = $courseid;
+        $data->cmid = $share->cmid;
         $data->fileid = $eport->fileid;
-        $data->shareoption = $shareoption;
-        $data->enddate = (isset($shareendenabled)) ? $shareend : '';
+        $data->shareoption = $share->shareoption;
+        $data->enddate = $share->enddate;
         $data->timecreated = time();
         $data->timemodified = time();
         $data->usermodified = $USER->id;
         $data->h5pid = '0'; // Default value.
+        $data->fullcourse = $share->fullcourse;
+        $data->roles = $share->roles;
+        $data->enrolled = $share->enrolled;
+        $data->coursegroups = $share->coursegroups;
 
-        // Only relevant when ePortfolios is shared for grading.
-        if ($shareoption == 'grade') {
-            $data->cmid = $cmid;
+        // Get the file we want to create a copy of and for sending a message to the users this ePortfolio was shared with.
+        $fs = get_file_storage();
+        $file = $fs->get_file_by_id($data->fileid);
+
+        if (empty($file)) {
+            redirect($overviewurl, get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
+                    \core\output\notification::NOTIFY_ERROR);
         }
 
-        // Set empty values to avoid undefined property warning.
-        $data->roles = '';
-        $data->enrolled = '';
-        $data->coursegroups = '';
+        $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $file->get_pathnamehash()]);
 
-        // Let's collect the target groups.
-        $data->fullcourse = ($formdata4->fullcourse == '1') ? $formdata4->fullcourse : '0';
-
-        // We only need the following steps, if ePortfolio isn't shared for the complete course.
-        if ($formdata4->fullcourse === '2') {
-
-            if (isset($formdata4->roles)) {
-                $roles = [];
-                foreach ($formdata4->roles as $key => $value) {
-                    if ($value) {
-                        $roles[] = $key;
-                    }
-                }
-                $data->roles = implode(', ', $roles);
-            }
-
-            if (isset($formdata4->enrolled)) {
-                $enrolled = [];
-                foreach ($formdata4->enrolled as $key => $value) {
-                    if ($value) {
-                        $enrolled[] = $key;
-                    }
-                }
-                $data->enrolled = implode(', ', $enrolled);
-            }
-
-            if (isset($formdata4->groups)) {
-                $groups = [];
-                foreach ($formdata4->groups as $key => $value) {
-                    if ($value) {
-                        $groups[] = $key;
-                    }
-                }
-                $data->coursegroups = implode(', ', $groups);
-            }
-
-            if (empty($data->roles) && empty($data->enrolled) && empty($data->coursegroups)) {
-                $redirecturl = new moodle_url('/local/eportfolio/share.php', ['id' => $id]);
-                redirect($redirecturl, get_string('sharing:form:nousersselected', 'local_eportfolio'), null,
-                        \core\output\notification::NOTIFY_ERROR);
-            }
+        if (!empty($h5pfile)) {
+            $data->h5pid = $h5pfile->id;
         }
+        $filename = $file->get_filename();
 
-        $cache->purge();
+        // Create a copy of the file in the course.
+        $newfile = new stdClass();
+        $newfile->itemid = file_get_unused_draft_itemid();
 
-        // Check, if the user already shared this file in the specific course with the same option.
-        if (!$DB->get_record('local_eportfolio_share', ['usermodified' => $data->usermodified, 'courseid' => $data->courseid,
-                'shareoption' => $data->shareoption, 'fileid' => $data->fileid])) {
+        // If ePortfolio is shared for grading, create a copy for the mod_eportfolio component.
+        // Files for grading are tied to the course module and can't be deleted by the user.
+        if ($data->shareoption === 'grade') {
+            $modcontext = context_module::instance($data->cmid);
 
-            // Get the file we want to create a copy of and for sending a message to the users this ePortfolio was shared with.
-            $fs = get_file_storage();
-            $file = $fs->get_file_by_id($data->fileid);
-
-            $pathnamehash = $file->get_pathnamehash();
-
-            $h5pfile = $DB->get_record('h5p', ['pathnamehash' => $pathnamehash]);
-
-            if (!empty($h5pfile)) {
-                $data->h5pid = $h5pfile->id;
-            }
-            $filename = $file->get_filename();
-
-            // If the file is shared with a course let's create a copy of it in course context.
-            if (!empty($data->courseid)) {
-
-                $newfile = new stdClass();
-
-                $newfile->itemid = file_get_unused_draft_itemid();
-
-                // If ePortfolio is shared for grading, create a copy for the mod_eportfolio component.
-                // Files for grading are tied to the course module and can't be deleted by the user.
-                if ($data->shareoption === 'grade') {
-                    // Get the module context.
-                    $modcontext = context_module::instance($data->cmid);
-
-                    $newfile->component = 'mod_eportfolio';
-                    $newfile->contextid = $modcontext->id; // Coursemodule context.
-
-                } else {
-                    // Get course context for the new file.
-                    $coursecontext = context_course::instance($data->courseid);
-
-                    $newfile->contextid = $coursecontext->id; // Coursemodule context.
-                }
-
-                $filecopy = $fs->create_file_from_storedfile($newfile, $file);
-
-                $data->fileidcontext = $filecopy->get_id();
-
-            }
-
-            if ($insertid = $DB->insert_record('local_eportfolio_share', $data)) {
-
-                if (!empty($data->title)) {
-                    $filename = $data->title;
-                }
-
-                // Let's send a message to the users shared with.
-                $participants = local_eportfolio_get_shared_participants_message($data->courseid, $data->fullcourse,
-                        $data->enrolled, $data->roles, $data->coursegroups);
-
-                foreach ($participants as $key => $value) {
-                    // Generate and queue adhoc task.
-
-                    // Prepare task data.
-                    $task = new \local_eportfolio\task\send_messages();
-
-                    $taskdata = new stdClass();
-
-                    $taskdata->courseid = $data->courseid;
-                    $taskdata->cmid = $data->cmid;
-                    $taskdata->userfrom = $data->usermodified;
-                    $taskdata->userto = $key;
-                    $taskdata->shareoption = $data->shareoption;
-                    $taskdata->filename = $filename;
-                    $taskdata->fileid = $data->fileidcontext;
-                    $taskdata->eportid = $data->eportid;
-                    $taskdata->eportshareid = $insertid;
-
-                    $task->set_custom_data($taskdata);
-
-                    // Queue the task.
-                    \core\task\manager::queue_adhoc_task($task);
-
-                }
-
-                // Trigger event for sharing ePortfolio.
-                \local_eportfolio\event\eportfolio_shared::create([
-                        'objectid' => $eport->fileid,
-                        'other' => [
-                                'description' => get_string('event:eportfolio:shared:' . $data->shareoption, 'local_eportfolio',
-                                        ['userid' => $USER->id, 'filename' => $filename, 'fileid' => $eport->fileid]),
-                        ],
-                ])->trigger();
-
-                redirect(new moodle_url('/local/eportfolio/index.php'),
-                        get_string('sharing:share:successful', 'local_eportfolio'),
-                        null, \core\output\notification::NOTIFY_SUCCESS);
-
-            } else {
-
-                redirect(new moodle_url('/local/eportfolio/index.php'),
-                        get_string('sharing:share:inserterror', 'local_eportfolio'),
-                        null, \core\output\notification::NOTIFY_ERROR);
-            }
+            $newfile->component = 'mod_eportfolio';
+            $newfile->contextid = $modcontext->id;
         } else {
-
-            redirect(new moodle_url('/local/eportfolio/index.php'),
-                    get_string('sharing:share:alreadyexists', 'local_eportfolio'),
-                    null, \core\output\notification::NOTIFY_ERROR);
+            $newfile->contextid = $coursecontext->id;
         }
 
-    } else {
+        $filecopy = $fs->create_file_from_storedfile($newfile, $file);
 
-        $renderform = $mform4->render();
+        $data->fileidcontext = $filecopy->get_id();
 
+        if ($insertid = $DB->insert_record('local_eportfolio_share', $data)) {
+
+            if (!empty($data->title)) {
+                $filename = $data->title;
+            }
+
+            // Let's send a message to the users shared with.
+            $participants = local_eportfolio_get_shared_participants_message($data->courseid, $data->fullcourse,
+                    $data->enrolled, $data->roles, $data->coursegroups);
+
+            foreach ($participants as $key => $value) {
+                $task = new \local_eportfolio\task\send_messages();
+
+                $taskdata = new stdClass();
+
+                $taskdata->courseid = $data->courseid;
+                $taskdata->cmid = $data->cmid;
+                $taskdata->userfrom = $data->usermodified;
+                $taskdata->userto = $key;
+                $taskdata->shareoption = $data->shareoption;
+                $taskdata->filename = $filename;
+                $taskdata->fileid = $data->fileidcontext;
+                $taskdata->eportid = $data->eportid;
+                $taskdata->eportshareid = $insertid;
+
+                $task->set_custom_data($taskdata);
+
+                \core\task\manager::queue_adhoc_task($task);
+            }
+
+            // Trigger event for sharing ePortfolio.
+            \local_eportfolio\event\eportfolio_shared::create([
+                    'objectid' => $eport->fileid,
+                    'other' => [
+                            'description' => get_string('event:eportfolio:shared:' . $data->shareoption, 'local_eportfolio',
+                                    ['userid' => $USER->id, 'filename' => $filename, 'fileid' => $eport->fileid]),
+                    ],
+            ])->trigger();
+
+            redirect(new moodle_url('/local/eportfolio/index.php', ['section' => 'myshares']),
+                    get_string('sharing:share:successful', 'local_eportfolio'),
+                    null, \core\output\notification::NOTIFY_SUCCESS);
+        }
+
+        redirect($overviewurl, get_string('sharing:share:inserterror', 'local_eportfolio'),
+                null, \core\output\notification::NOTIFY_ERROR);
     }
+
+    $data = (object) ['title' => $title, 'backurl' => $overviewurl->out(false)];
+    $data->step2 = true;
+    $data->coursename = $courses[$courseid];
+    $data->changecourseurl = $customdata['backurl'] ? $customdata['backurl']->out(false) : '';
+
+    $PAGE->requires->js_call_amd('local_eportfolio/share_form', 'init', [[
+        'course' => $courses[$courseid],
+        'cms' => $cms,
+    ]]);
 }
+
+$data->form = $mform->render();
+
+$data->steps = [
+    ['number' => 1, 'label' => get_string('sharing:form:step:courseselection', 'local_eportfolio'),
+            'current' => !$courseid, 'done' => (bool) $courseid],
+    ['number' => 2, 'label' => get_string('sharing:form:step:options', 'local_eportfolio'), 'current' => (bool) $courseid,
+            'done' => false],
+];
+
+// Where is this ePortfolio already shared?
+$data->shares = [];
+foreach ($DB->get_records('local_eportfolio_share', ['eportid' => $eport->id, 'usermodified' => $USER->id], 'timecreated DESC')
+        as $share) {
+    $coursecontext = context_course::instance($share->courseid, IGNORE_MISSING);
+    $course = ($coursecontext) ? $DB->get_record('course', ['id' => $share->courseid], 'id, fullname') : false;
+    $entry = [
+        'course' => ($course) ? format_string($course->fullname, true, ['context' => $coursecontext, 'escape' => false]) :
+                get_string('overview:coursedeleted', 'local_eportfolio'),
+        'type' => $share->shareoption,
+        'typelabel' => get_string('overview:type:' . $share->shareoption, 'local_eportfolio'),
+        'unshareurl' => '',
+    ];
+    if ($share->shareoption !== 'grade') {
+        $entry['unshareurl'] = (new moodle_url('/local/eportfolio/actions.php', ['id' => $share->id, 'action' => 'undo',
+                'section' => 'myshares', 'sesskey' => sesskey()]))->out(false);
+    }
+    $data->shares[] = $entry;
+}
+$data->hasshares = !empty($data->shares);
 
 echo $OUTPUT->header();
-
-$data = new stdClass();
-
-$data->renderform = $renderform;
-
-// Check, if user already shared the file.
-$alreadyshared = local_eportfolio_check_already_shared($eport->id, $eport->fileid);
-
-if (!empty($alreadyshared)) {
-    $data->alreadyshared = true;
-    $data->shared = $alreadyshared;
-}
-
 echo $OUTPUT->render_from_template('local_eportfolio/share', $data);
-
 echo $OUTPUT->footer();
