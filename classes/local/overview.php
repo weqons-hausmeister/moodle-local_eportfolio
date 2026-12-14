@@ -252,11 +252,6 @@ class overview {
                 continue;
             }
 
-            if (is_siteadmin($USER->id)) {
-                $returneports[] = $eport;
-                continue;
-            }
-
             $active = ($eport->enddate == 0 || $eport->enddate >= $now);
             if (!$active) {
                 continue;
@@ -1145,7 +1140,7 @@ class overview {
 
         $teachercourses = [];
         foreach ($courseids as $courseid) {
-            if (is_siteadmin() || $this->is_grading_teacher((int) $courseid)) {
+            if ($this->is_grading_teacher((int) $courseid)) {
                 $teachercourses[] = (int) $courseid;
             }
         }

@@ -47,6 +47,31 @@ $cmid = optional_param('cmid', 0, PARAM_INT);
 $tocourse = optional_param('tocourse', 0, PARAM_INT);
 $embed = optional_param('embed', 0, PARAM_BOOL);
 
+/**
+ * The ePortfolio cannot be shown: back with an error, or in the embedded preview an error in place.
+ *
+ * The preview runs in an iframe. A redirect would show the overview in the iframe and keep the message in the
+ * session, so it would appear again on the next page.
+ *
+ * @param moodle_url $backurl
+ * @param bool $embed
+ */
+function local_eportfolio_view_notfound(moodle_url $backurl, bool $embed) {
+    global $OUTPUT, $PAGE;
+
+    if ($embed) {
+        $PAGE->set_pagelayout('embedded');
+        echo $OUTPUT->header();
+        echo $OUTPUT->notification(get_string('view:eportfolio:filenotfound', 'local_eportfolio'),
+                \core\output\notification::NOTIFY_ERROR, false);
+        echo $OUTPUT->footer();
+        die();
+    }
+
+    redirect($backurl, get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
+            \core\output\notification::NOTIFY_ERROR);
+}
+
 // In case a file is not accessed via course.
 if (empty($tocourse)) {
     $section = optional_param('section', 'my', PARAM_ALPHA);
@@ -87,9 +112,7 @@ if ($tocourse) {
 
 if (empty($context)) {
     // Unknown course or course module.
-    redirect(new moodle_url('/local/eportfolio/index.php'),
-            get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
-            \core\output\notification::NOTIFY_ERROR);
+    local_eportfolio_view_notfound(new moodle_url('/local/eportfolio/index.php'), $embed);
 }
 
 // Get the ePortfolio entry and file storage.
@@ -124,8 +147,7 @@ if ($section === 'my') {
         }
     } else {
         // No file found or user is not allowed to access the file.
-        redirect($backurl, get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
-                \core\output\notification::NOTIFY_ERROR);
+        local_eportfolio_view_notfound($backurl, $embed);
     }
 
 } else {
@@ -144,20 +166,17 @@ if ($section === 'my') {
             $file = $fs->get_file_by_id($eport->fileidcontext);
         } else {
             // No file found or user is not allowed to access the file.
-            redirect($backurl, get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
-                    \core\output\notification::NOTIFY_ERROR);
+            local_eportfolio_view_notfound($backurl, $embed);
         }
     } else {
         // No file found or user is not allowed to access the file.
-        redirect($backurl, get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
-                \core\output\notification::NOTIFY_ERROR);
+        local_eportfolio_view_notfound($backurl, $embed);
     }
 }
 
 if (empty($file)) {
     // The entry exists, but the file is missing.
-    redirect($backurl, get_string('view:eportfolio:filenotfound', 'local_eportfolio'), null,
-            \core\output\notification::NOTIFY_ERROR);
+    local_eportfolio_view_notfound($backurl, $embed);
 }
 
 // In case additional file types will be allowed we have to replace this.
