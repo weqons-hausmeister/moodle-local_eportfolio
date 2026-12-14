@@ -29,4 +29,8 @@ $callbacks = [
                 'hook' => \core\hook\navigation\primary_extend::class,
                 'callback' => [\local_eportfolio\local\hooks\output\primary_extend::class, 'callback'],
         ],
+        [
+                'hook' => \core\hook\output\before_standard_head_html_generation::class,
+                'callback' => [\local_eportfolio\local\hooks\output\appearance::class, 'callback'],
+        ],
 ];

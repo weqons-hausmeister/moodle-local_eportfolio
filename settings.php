@@ -94,5 +94,34 @@ if ($hassiteconfig) {
 
     $settings->add('local_eportfolio_settings', $settingspage);
 
+    // Appearance: colours and default view. They are also used by mod_eportfolio and block_eportfolio.
+    $appearancepage = new admin_settingpage('local_eportfolio_appearance',
+            get_string('settings:appearance', 'local_eportfolio'));
+
+    $appearancepage->add(new admin_setting_heading('local_eportfolio/appearanceheading', '',
+            get_string('settings:appearance:desc', 'local_eportfolio')));
+
+    foreach (array_keys(\local_eportfolio\local\appearance::COLOURS) as $colour) {
+        $appearancepage->add(new \local_eportfolio\admin\setting_colour(
+                'local_eportfolio/' . $colour,
+                get_string('settings:appearance:' . $colour, 'local_eportfolio'),
+                get_string('settings:appearance:' . $colour . ':desc', 'local_eportfolio'),
+                ''
+        ));
+    }
+
+    $appearancepage->add(new admin_setting_configselect(
+            'local_eportfolio/defaultview',
+            get_string('settings:appearance:defaultview', 'local_eportfolio'),
+            get_string('settings:appearance:defaultview:desc', 'local_eportfolio'),
+            \local_eportfolio\local\appearance::VIEW_CARDS,
+            [
+                    \local_eportfolio\local\appearance::VIEW_CARDS => get_string('overview:view:cards', 'local_eportfolio'),
+                    \local_eportfolio\local\appearance::VIEW_LIST => get_string('overview:view:list', 'local_eportfolio'),
+            ]
+    ));
+
+    $settings->add('local_eportfolio_settings', $appearancepage);
+
     $ADMIN->add('localplugins', $settings);
 }

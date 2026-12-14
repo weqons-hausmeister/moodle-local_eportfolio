@@ -23,3 +23,23 @@
  */
 
 defined('MOODLE_INTERNAL') || die();
+
+/**
+ * User preferences of local_eportfolio that can be changed via core_user_set_user_preferences (AJAX).
+ *
+ * @return array[]
+ */
+function local_eportfolio_user_preferences() {
+    return [
+        'local_eportfolio_view' => [
+            'type' => PARAM_ALPHA,
+            'null' => NULL_NOT_ALLOWED,
+            'default' => \local_eportfolio\local\appearance::VIEW_CARDS,
+            'choices' => [
+                \local_eportfolio\local\appearance::VIEW_CARDS,
+                \local_eportfolio\local\appearance::VIEW_LIST,
+            ],
+            'permissioncallback' => [core_user::class, 'is_current_user'],
+        ],
+    ];
+}
