@@ -45,6 +45,7 @@ $id = required_param('id', PARAM_INT);
 $courseid = optional_param('course', 0, PARAM_INT);
 $cmid = optional_param('cmid', 0, PARAM_INT);
 $tocourse = optional_param('tocourse', 0, PARAM_INT);
+$embed = optional_param('embed', 0, PARAM_BOOL);
 
 // In case a file is not accessed via course.
 if (empty($tocourse)) {
@@ -73,7 +74,6 @@ $PAGE->set_context(context_user::instance($USER->id));
 $PAGE->set_title(get_string('view:header', 'local_eportfolio'));
 $PAGE->set_heading(get_string('view:header', 'local_eportfolio'));
 $PAGE->set_pagelayout('base');
-$PAGE->add_body_class('limitedwith');
 
 // Let's build the backurl.
 // Moved here, so we can use it for the error message in case of invalid file access.
@@ -197,25 +197,22 @@ if ($USER->id == $file->get_userid() && !$tocourse && $file->get_component() != 
 }
 
 // Prepare data for template files.
-$eportfolio = new stdClass();
-
-$eportfolio->title = (!empty($eport->title)) ? $eport->title : '';
-$eportfolio->description = (!empty($eport->description)) ? $eport->description : '';
-$eportfolio->backurl = $backurl;
-$eportfolio->backurlstring = $backurlstring;
-$eportfolio->editurl = (!empty($editurl)) ? $editurl->out(false) : '';
-$eportfolio->userfullname = $userfullname;
-$eportfolio->timecreated = date('d.m.Y', $eport->timecreated);
-$eportfolio->timemodified = date('d.m.Y', $eport->timemodified);
-$eportfolio->h5pplayer = \core_h5p\player::display($fileurl, $config, false, 'local_eportfolio', false);;
-
-// Trigger event for viewing ePortfolio.
 $filename = '';
 if (!empty($eport->title)) {
     $filename = $eport->title;
 } else {
-    $filename = $file->get_filename();
+    $h5ptitle = '';
+    if (!empty($h5pfile->jsoncontent)) {
+        $json = json_decode($h5pfile->jsoncontent);
+        if (is_object($json) && isset($json->metadata) && is_object($json->metadata) && isset($json->metadata->title) &&
+                is_string($json->metadata->title)) {
+            $h5ptitle = trim(clean_param($json->metadata->title, PARAM_TEXT));
+        }
+    }
+    $filename = ($h5ptitle !== '') ? $h5ptitle : $file->get_filename();
 }
+
+$h5pplayer = \core_h5p\player::display($fileurl, $config, false, 'local_eportfolio', false);
 
 \local_eportfolio\event\eportfolio_viewed::create([
         'objectid' => $objectid,
@@ -224,6 +221,45 @@ if (!empty($eport->title)) {
                         ['userid' => $USER->id, 'filename' => $filename, 'fileid' => $objectid]),
         ],
 ])->trigger();
+
+// Embedded view for the template preview: only the player, same access checks as above.
+if ($embed) {
+    $PAGE->set_pagelayout('embedded');
+    echo $OUTPUT->header();
+    echo html_writer::div($h5pplayer, 'epf-player');
+    echo $OUTPUT->footer();
+    die();
+}
+
+$PAGE->set_title(get_string('view:pagetitle', 'local_eportfolio', format_string($filename)));
+$PAGE->set_heading(format_string($filename));
+
+$dateformat = get_string('strftimedatefullshort', 'core_langconfig');
+
+$eportfolio = new stdClass();
+$eportfolio->description = (!empty($eport->description)) ? $eport->description : '';
+$eportfolio->backurl = $backurl->out(false);
+$eportfolio->backurlstring = $backurlstring;
+$eportfolio->editurl = (!empty($editurl)) ? $editurl->out(false) : '';
+$eportfolio->userfullname = $userfullname;
+$eportfolio->userpicture = ($user && $userfullname === fullname($user)) ?
+        $OUTPUT->user_picture($user, ['size' => 35, 'link' => false, 'alttext' => false]) : '';
+$eportfolio->timecreated = userdate($eport->timecreated, $dateformat);
+$eportfolio->timecreatediso = date('c', $eport->timecreated);
+$eportfolio->timemodified = userdate($eport->timemodified, $dateformat);
+$eportfolio->timemodifiediso = date('c', $eport->timemodified);
+$eportfolio->h5pplayer = $h5pplayer;
+
+if ($section === 'my') {
+    $eportfolio->shareurl = (new moodle_url('/local/eportfolio/share.php', ['id' => $eport->id]))->out(false);
+    $eportfolio->downloadurl = (new moodle_url('/local/eportfolio/download.php',
+            ['fileids[]' => $eport->fileid, 'sesskey' => sesskey()]))->out(false);
+} else if (!empty($eport->shareoption)) {
+    $eportfolio->chip = [
+        'type' => $eport->shareoption,
+        'text' => get_string('overview:type:' . $eport->shareoption, 'local_eportfolio'),
+    ];
+}
 
 echo $OUTPUT->header();
 

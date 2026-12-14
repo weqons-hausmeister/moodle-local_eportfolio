@@ -11,72 +11,74 @@
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
     GNU General Public License for more details.
 
-    You should have received a copy of the GNU General Public Licensebllsdsadfasfd
+    You should have received a copy of the GNU General Public License
     along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 }}
 {{!
-    @template local_eportfolio/share
+    @template local_eportfolio/view_h5p_player
 
-    Template purpose and description.
-
-    Classes required for JS:
-    * none
-
-    Data attributes required for JS:
-    * none
+    Detail page of an ePortfolio: way back, owner, dates, actions and the H5P player.
+    The title is the page heading (h1).
 
     Context variables required for this template:
-    * none
+    * backurl, backurlstring - way back
+    * description - optional
+    * userfullname, userpicture - owner (picture only if the name is not hidden)
+    * timecreated, timecreatediso, timemodified, timemodifiediso
+    * editurl, shareurl, downloadurl - optional actions
+    * chip - optional share type {type, text}
+    * h5pplayer - HTML of the H5P player
 
     Example context (json):
     {
+        "backurl": "#",
+        "backurlstring": "Back to overview",
+        "description": "Reflection on my internship",
+        "userfullname": "Kim Example",
+        "userpicture": "",
+        "timecreated": "01/12/26",
+        "timecreatediso": "2026-12-01T10:00:00+01:00",
+        "timemodified": "12/12/26",
+        "timemodifiediso": "2026-12-12T10:00:00+01:00",
+        "editurl": "#",
+        "shareurl": "#",
+        "downloadurl": "#",
+        "chip": false,
+        "h5pplayer": "<div>Player</div>"
     }
 }}
+<div class="epf epf-detail">
+    <a href="{{backurl}}" class="btn btn-link epf-detail__back">{{#pix}}t/left, core{{/pix}}{{backurlstring}}</a>
 
-<div class="my-2 pt-3">
-    {{#backurl}}
-        <a href="{{backurl}}" class="btn btn-primary" title="{{backurlstring}}">
-            {{#pix}} t/left, core, {{backurlstring}}{{/pix}}
-            {{backurlstring}}
-        </a>
-    {{/backurl}}
-    {{#editurl}}
-        <a href="{{editurl}}" class="btn btn-success" title="{{#str}} view:eportfolio:button:edit, local_eportfolio {{/str}}">
-            {{#pix}} i/edit, core,
-                {{#str}} view:eportfolio:button:edit, local_eportfolio {{/str}}
-            {{/pix}}
-            {{#str}} view:eportfolio:button:edit, local_eportfolio {{/str}}
-        </a>
-    {{/editurl}}
-</div>
-
-<div class="divider"></div>
-
-<div class="row">
-    <div class="col">
-        <h4>{{title}}</h4>
-        {{#description}}
-            <p>{{description}}</p>
-        {{/description}}
+    <div class="epf-detail__head">
+        <div class="epf-detail__info">
+            <ul class="epf-meta">
+                {{#userfullname}}
+                    <li class="epf-person">
+                        {{{userpicture}}}
+                        <span><span class="visually-hidden">{{#str}}view:eportfolio:sharedby, local_eportfolio{{/str}}: </span>{{userfullname}}</span>
+                    </li>
+                {{/userfullname}}
+                <li>{{#str}}view:eportfolio:timecreated, local_eportfolio{{/str}}: <time datetime="{{timecreatediso}}">{{timecreated}}</time></li>
+                <li>{{#str}}view:eportfolio:timemodified, local_eportfolio{{/str}}: <time datetime="{{timemodifiediso}}">{{timemodified}}</time></li>
+                {{#chip}}<li><span class="epf-chip epf-chip--{{type}}"><span class="epf-chip__text">{{text}}</span></span></li>{{/chip}}
+            </ul>
+            {{#description}}<p class="epf-detail__desc">{{description}}</p>{{/description}}
+        </div>
+        <div class="epf-detail__actions">
+            {{#editurl}}
+                <a href="{{editurl}}" class="btn epf-btn-accent">{{#pix}}i/edit, core{{/pix}}{{#str}}view:eportfolio:button:edit, local_eportfolio{{/str}}</a>
+            {{/editurl}}
+            {{#shareurl}}
+                <a href="{{shareurl}}" class="btn btn-outline-secondary">{{#pix}}i/share, core{{/pix}}{{#str}}overview:action:share, local_eportfolio{{/str}}</a>
+            {{/shareurl}}
+            {{#downloadurl}}
+                <a href="{{downloadurl}}" class="btn btn-outline-secondary">{{#pix}}t/download, core{{/pix}}{{#str}}overview:action:download, local_eportfolio{{/str}}</a>
+            {{/downloadurl}}
+        </div>
     </div>
-</div>
 
-<div class="row">
-    <div class="col">
-        {{#userfullname}}
-            <p class="fw-bold">{{#str}} view:eportfolio:sharedby, local_eportfolio {{/str}}: {{userfullname}} </p>
-        {{/userfullname}}
-        <p class="fw-light">{{#str}} view:eportfolio:timecreated, local_eportfolio {{/str}}: {{timecreated}} |
-            {{#str}}view:eportfolio:timemodified, local_eportfolio{{/str}}: {{timemodified}}</p>
-    </div>
-</div>
-
-<div class="divider"></div>
-
-<div class="row pt-3">
-    <div class="col-8">
-
+    <div class="epf-player">
         {{{h5pplayer}}}
-
     </div>
 </div>
