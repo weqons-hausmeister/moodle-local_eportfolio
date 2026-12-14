@@ -1,0 +1,223 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template local_eportfolio/overview
+
+    Overview of the ePortfolios: header, section navigation, toolbar and the collection as cards or list.
+
+    Classes required for JS:
+    * none
+
+    Data attributes required for JS:
+    * data-region="epf-overview", data-section, data-region="epf-collection", data-region="epf-item",
+      data-region="epf-resultinfo", data-region="epf-noresults", data-region="epf-sectionempty",
+      data-region="epf-bulkbar", data-epf-action
+
+    Context variables required for this template:
+    * uniqid, section, header, nav, sectiontitle, hasitems, items, iscards, toolbar, resultinfo, noresults,
+      sectionempty, download
+
+    Example context (json):
+    {
+        "uniqid": "epf123",
+        "section": "my",
+        "header": {
+            "greeting": "Hello Kim!",
+            "stats": [{"value": 4, "label": "ePortfolios"}, {"value": 2, "label": "Shares"}],
+            "quickstarturl": "#", "createurl": "#", "uploadurl": "#", "templateurl": "#", "helpurl": "#"
+        },
+        "nav": [
+            {"key": "my", "label": "My ePortfolios", "url": "#", "current": true, "count": 4},
+            {"key": "myshares", "label": "My shares", "url": "#", "count": 2}
+        ],
+        "sectiontitle": "My ePortfolios",
+        "hasitems": true,
+        "iscards": true,
+        "items": [{
+            "id": 1, "title": "Internship report", "viewurl": "#", "description": "Reflection on my internship",
+            "meta": [{"label": "Last modified", "text": "12/12/26", "datetime": "2026-12-12T10:00:00+01:00"}],
+            "chips": [{"type": "share", "text": "Shared (1)", "count": 1}],
+            "badges": [], "hasbadges": false,
+            "primary": {"url": "#", "label": "Share", "outline": true},
+            "hasmenu": true, "menulabel": "Actions for Internship report",
+            "menu": [{"url": "#", "label": "Open", "icon": "i/search"}],
+            "select": {"fileid": 5, "label": "Select Internship report"},
+            "search": "internship report", "sorttitle": "internship report",
+            "type": "", "status": "", "created": 1, "modified": 2, "shared": 1, "courseid": 0
+        }],
+        "toolbar": {
+            "action": "#", "section": "my", "query": "", "courseid": 0,
+            "sortoptions": [{"value": "modified", "label": "Last modified", "selected": true}],
+            "hasfilters": false, "filters": [],
+            "views": [{"value": "cards", "label": "Cards", "icon": "i/report", "checked": true},
+                      {"value": "list", "label": "List", "icon": "i/navigationitem", "checked": false}]
+        },
+        "resultinfo": "1 of 1 shown",
+        "noresults": false,
+        "sectionempty": {"iconkey": "i/folder", "iconcomponent": "core", "heading": "No ePortfolios yet", "text": "Create one.",
+                         "hasactions": false},
+        "download": {"action": "#", "sesskey": "abc", "total": 1, "label": "Download all (1)"}
+    }
+}}
+<div class="epf epf-overview" id="{{uniqid}}" data-region="epf-overview" data-section="{{section}}">
+    {{#header}}
+    <div class="epf-hero">
+        <div class="epf-hero__intro">
+            <p class="epf-hero__greeting">{{greeting}} <span aria-hidden="true">&#128075;</span></p>
+            <ul class="epf-hero__stats" aria-label="{{#str}}overview:stats, local_eportfolio{{/str}}">
+                {{#stats}}
+                    <li class="epf-stat">
+                        <span class="epf-stat__value {{#attention}}epf-count epf-count--attention{{/attention}}">{{value}}</span>
+                        <span class="epf-stat__label">{{label}}</span>
+                    </li>
+                {{/stats}}
+            </ul>
+        </div>
+        <div class="epf-hero__actions">
+            <div class="btn-group">
+                {{#quickstarturl}}
+                    <a href="{{quickstarturl}}" class="btn epf-btn-accent">
+                        {{#pix}}t/add, core{{/pix}}{{#str}}overview:eportfolio:quickstart, local_eportfolio{{/str}}
+                    </a>
+                    <button type="button" class="btn epf-btn-accent dropdown-toggle dropdown-toggle-split"
+                            data-bs-toggle="dropdown" aria-expanded="false">
+                        <span class="visually-hidden">{{#str}}overview:create:more, local_eportfolio{{/str}}</span>
+                    </button>
+                {{/quickstarturl}}
+                {{^quickstarturl}}
+                    <button type="button" class="btn epf-btn-accent dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                        {{#pix}}t/add, core{{/pix}}{{#str}}overview:create:new, local_eportfolio{{/str}}
+                    </button>
+                {{/quickstarturl}}
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item" href="{{createurl}}">{{#str}}overview:eportfolio:createnewfile, local_eportfolio{{/str}}</a></li>
+                    <li><a class="dropdown-item" href="{{uploadurl}}">{{#str}}overview:eportfolio:uploadnewfile, local_eportfolio{{/str}}</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><a class="dropdown-item" href="{{templateurl}}">{{#str}}overview:create:fromtemplate, local_eportfolio{{/str}}</a></li>
+                </ul>
+            </div>
+            <a href="{{helpurl}}" class="btn btn-outline-secondary" target="_blank" rel="noopener">
+                {{#pix}}e/help, core{{/pix}}<span class="d-none d-md-inline">{{#str}}overview:helpfaq:title, local_eportfolio{{/str}}</span>
+                <span class="visually-hidden">{{#str}}overview:helpfaq:title, local_eportfolio{{/str}} {{#str}}opensinnewwindow{{/str}}</span>
+            </a>
+        </div>
+    </div>
+    {{/header}}
+
+    <nav class="epf-nav" aria-label="{{#str}}overview:nav, local_eportfolio{{/str}}">
+        <ul class="nav">
+            {{#nav}}
+                <li class="nav-item{{#end}} nav-item--end{{/end}}">
+                    <a href="{{url}}" class="nav-link" {{#current}}aria-current="page"{{/current}}>
+                        {{label}}
+                        {{#count}}
+                            <span class="epf-count{{#attention}} epf-count--attention{{/attention}}" data-epf-count="{{key}}"
+                                {{#countlabel}}aria-hidden="true"{{/countlabel}}>{{count}}</span>
+                            {{#countlabel}}<span class="visually-hidden">({{countlabel}})</span>{{/countlabel}}
+                        {{/count}}
+                    </a>
+                </li>
+            {{/nav}}
+        </ul>
+    </nav>
+
+    <h2 class="visually-hidden">{{sectiontitle}}</h2>
+
+    <div data-region="epf-sectionempty" {{#hasitems}}hidden{{/hasitems}}>
+        {{#sectionempty}}{{> local_eportfolio/empty_state}}{{/sectionempty}}
+    </div>
+
+    {{#hasitems}}
+    <div data-region="epf-content">
+        {{#toolbar}}
+        <form class="epf-toolbar" method="get" action="{{action}}" role="search" data-region="epf-toolbar">
+            <input type="hidden" name="section" value="{{section}}">
+            {{#courseid}}<input type="hidden" name="course" value="{{courseid}}">{{/courseid}}
+            <div class="epf-toolbar__search">
+                <label for="{{uniqid}}-q" class="visually-hidden">{{#str}}overview:search, local_eportfolio{{/str}}</label>
+                <span class="epf-toolbar__search-icon" aria-hidden="true">{{#pix}}a/search, core{{/pix}}</span>
+                <input type="search" class="form-control" id="{{uniqid}}-q" name="q" value="{{query}}"
+                       placeholder="{{#str}}overview:search:placeholder, local_eportfolio{{/str}}" autocomplete="off"
+                       data-region="epf-search">
+            </div>
+            {{#hasfilters}}
+            <fieldset class="epf-chipfilter" data-region="epf-filter" data-filter="{{filtername}}">
+                <legend class="visually-hidden">{{filterlegend}}</legend>
+                {{#filters}}
+                    <input type="radio" class="btn-check" name="{{filtername}}" id="{{uniqid}}-f-{{filtername}}-{{value}}"
+                           value="{{value}}" autocomplete="off" {{#checked}}checked{{/checked}}>
+                    <label class="btn btn-sm btn-outline-secondary" for="{{uniqid}}-f-{{filtername}}-{{value}}">{{label}}</label>
+                {{/filters}}
+            </fieldset>
+            {{/hasfilters}}
+            {{#coursefilter}}
+                <a href="{{removeurl}}" class="epf-chip text-decoration-none" data-region="epf-coursefilter">
+                    <span class="epf-chip__text">{{label}}</span>
+                    {{#pix}}e/cancel, core, {{#str}}overview:filter:removecourse, local_eportfolio{{/str}}{{/pix}}
+                </a>
+            {{/coursefilter}}
+            <div class="epf-toolbar__end">
+                <label for="{{uniqid}}-sort" class="visually-hidden">{{#str}}overview:sort, local_eportfolio{{/str}}</label>
+                <select class="form-select form-select-sm w-auto" id="{{uniqid}}-sort" name="sort" data-region="epf-sort">
+                    {{#sortoptions}}
+                        <option value="{{value}}" {{#selected}}selected{{/selected}}>{{label}}</option>
+                    {{/sortoptions}}
+                </select>
+                <fieldset class="btn-group" data-region="epf-view">
+                    <legend class="visually-hidden">{{#str}}overview:view, local_eportfolio{{/str}}</legend>
+                    {{#views}}
+                        <input type="radio" class="btn-check" name="view" id="{{uniqid}}-v-{{value}}" value="{{value}}"
+                               autocomplete="off" {{#checked}}checked{{/checked}}>
+                        <label class="btn btn-sm btn-outline-secondary" for="{{uniqid}}-v-{{value}}" title="{{label}}">
+                            {{#pix}}{{icon}}, core{{/pix}}<span class="visually-hidden">{{label}}</span>
+                        </label>
+                    {{/views}}
+                </fieldset>
+                <button type="submit" class="btn btn-sm btn-secondary epf-toolbar__submit">{{#str}}overview:filter:apply, local_eportfolio{{/str}}</button>
+            </div>
+        </form>
+        {{/toolbar}}
+
+        <p class="epf-resultinfo" data-region="epf-resultinfo" aria-live="polite">{{resultinfo}}</p>
+
+        <ul class="epf-collection {{#iscards}}epf-collection--cards{{/iscards}}{{^iscards}}epf-collection--list{{/iscards}}"
+            role="list" data-region="epf-collection">
+            {{#items}}
+                {{> local_eportfolio/overview_item}}
+            {{/items}}
+        </ul>
+
+        <div data-region="epf-noresults" {{^noresults}}hidden{{/noresults}}>
+            {{#noresultsstate}}{{> local_eportfolio/empty_state}}{{/noresultsstate}}
+        </div>
+
+        {{#download}}
+        <form id="{{uniqid}}-download" method="post" action="{{action}}" data-region="epf-download">
+            <input type="hidden" name="sesskey" value="{{sesskey}}">
+            <div class="epf-bulkbar" data-region="epf-bulkbar" data-total="{{total}}">
+                <span class="epf-bulkbar__count" data-region="epf-selectioncount" aria-live="polite">{{#str}}overview:selection:none, local_eportfolio{{/str}}</span>
+                <button type="button" class="btn btn-sm btn-link" data-epf-action="selectall" hidden>{{#str}}overview:selection:all, local_eportfolio{{/str}}</button>
+                <button type="button" class="btn btn-sm btn-link" data-epf-action="selectnone" hidden>{{#str}}overview:selection:clear, local_eportfolio{{/str}}</button>
+                <button type="submit" class="btn btn-sm btn-outline-secondary" data-region="epf-downloadbutton">
+                    {{#pix}}t/download, core{{/pix}}<span data-region="epf-downloadlabel">{{label}}</span>
+                </button>
+            </div>
+        </form>
+        {{/download}}
+    </div>
+    {{/hasitems}}
+</div>

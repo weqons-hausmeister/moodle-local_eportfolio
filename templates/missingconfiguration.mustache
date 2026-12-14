@@ -11,52 +11,38 @@
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
     GNU General Public License for more details.
 
-    You should have received a copy of the GNU General Public Licensebllsdsadfasfd
+    You should have received a copy of the GNU General Public License
     along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 }}
 {{!
-    @template local_eportfolio/share
+    @template local_eportfolio/missingconfiguration
 
-    Template purpose and description.
-
-    Classes required for JS:
-    * none
-
-    Data attributes required for JS:
-    * none
+    Notice on the overview, if the plugin is not fully configured yet.
 
     Context variables required for this template:
-    * none
+    * missinggradingteacher - the role for grading is missing
+    * missingstudentroles - the role for students is missing
+    * missingh5pcapability - the H5P capability is missing
 
     Example context (json):
     {
+        "missinggradingteacher": true,
+        "missingstudentroles": false,
+        "missingh5pcapability": true
     }
 }}
-
-<div class="row pt-3 mb-3">
-    <div class="col-lg-6 col-sm-6">
-        <div class="alert alert-danger">
-
-            <h5>
-                {{#str}} error:missingconfig, local_eportfolio {{/str}}
-            </h5>
-
-            <p>
-                {{#str}} error:missingconfig:description, local_eportfolio {{/str}}
-            </p>
-
-            <ul>
-                {{#missinggradingteacher}}
-                    <li>{{#str}} error:missingconfig:gradingteacher, local_eportfolio {{/str}}</li>
-                {{/missinggradingteacher}}
-                {{#missingstudentroles}}
-                    <li>{{#str}} error:missingconfig:studentroles, local_eportfolio {{/str}}</li>
-                {{/missingstudentroles}}
-                {{#missingh5pcapability}}
-                    <li>{{#str}} error:missingconfig:h5pcapability, local_eportfolio {{/str}}</li>
-                {{/missingh5pcapability}}
-            </ul>
-
-        </div>
-    </div>
+<div class="alert alert-danger" role="alert">
+    <h2 class="h5">{{#str}}error:missingconfig, local_eportfolio{{/str}}</h2>
+    <p>{{#str}}error:missingconfig:description, local_eportfolio{{/str}}</p>
+    <ul class="mb-0">
+        {{#missinggradingteacher}}
+            <li>{{#str}}error:missingconfig:gradingteacher, local_eportfolio{{/str}}</li>
+        {{/missinggradingteacher}}
+        {{#missingstudentroles}}
+            <li>{{#str}}error:missingconfig:studentroles, local_eportfolio{{/str}}</li>
+        {{/missingstudentroles}}
+        {{#missingh5pcapability}}
+            <li>{{#str}}error:missingconfig:h5pcapability, local_eportfolio{{/str}}</li>
+        {{/missingh5pcapability}}
+    </ul>
 </div>

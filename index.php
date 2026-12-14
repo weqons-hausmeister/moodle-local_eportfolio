@@ -52,29 +52,20 @@ $confirm = optional_param('confirm', '', PARAM_ALPHANUM);
 $tsort = optional_param('tsort', '', PARAM_ALPHA);
 $tdir = optional_param('tdir', 0, PARAM_INT);
 
-$urlparams = [];
-$urlparams['section'] = $section;
-
-if ($tsort) {
-    $urlparams['tsort'] = $tsort;
-}
-if ($tdir) {
-    $urlparams['tdir'] = $tdir;
-}
-
-$url = new moodle_url('/local/eportfolio/index.php', $urlparams);
+$url = new moodle_url('/local/eportfolio/index.php', ['section' => $section]);
 $usercontext = context_user::instance($USER->id);
 $context = context_system::instance();
 
-$setheading = 'Hallo ' . $USER->firstname . '! &#128075;';
-
 // Set page layout.
+$renderer = new local_eportfolio\local\overview\overview($url, $section, $tsort, $tdir);
+$url = new moodle_url('/local/eportfolio/index.php', ['section' => $renderer->get_section()]);
+
 $PAGE->set_url($url);
 $PAGE->set_context($usercontext);
-$PAGE->set_title(get_string('overview:header', 'local_eportfolio'));
-$PAGE->set_heading($setheading);
+$PAGE->set_title(get_string('overview:pagetitle', 'local_eportfolio',
+        get_string('overview:section:' . $renderer->get_section(), 'local_eportfolio')));
+$PAGE->set_heading(get_string('pluginname', 'local_eportfolio'));
 $PAGE->set_pagelayout('base');
-$PAGE->add_body_class('limitedwith');
 
 // Print the header.
 echo $OUTPUT->header();
@@ -90,7 +81,6 @@ if (!empty((array) $configcheck)) {
     $data = $configcheck;
     echo $OUTPUT->render_from_template('local_eportfolio/missingconfiguration', $data);
 } else {
-    $renderer = new local_eportfolio\local\overview\overview($url, $section, $tsort, $tdir);
     $renderer->display();
 }
 

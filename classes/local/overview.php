@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Renderer for eportfolio
+ * Overview of the ePortfolios: header, section navigation, toolbar and collection (cards or list).
  *
  * @package local_eportfolio
  * @copyright   2024 weQon UG <support@weqon.net>
@@ -24,835 +24,1276 @@
 
 namespace local_eportfolio\local\overview;
 
+use local_eportfolio\local\appearance;
+
 defined('MOODLE_INTERNAL') || die();
 
 require_once(__DIR__ . '/../../locallib.php');
-require_once($CFG->libdir . '/tablelib.php');
-require_once($CFG->libdir . '/formslib.php');
 
 /**
- * Output class for local_eportfolio.
+ * Output class for the overview of local_eportfolio.
+ *
+ * All entries of a section are rendered on the server. Search, filter and sort work on the server (GET form,
+ * entries that do not match get the hidden attribute) and, with JavaScript, instantly in the browser.
  */
 class overview {
 
-    /**
-     * @var string $url string with the basic url incl. parameters
-     */
+    /** @var string[] Sections of the overview. */
+    const SECTIONS = ['my', 'myshares', 'shared', 'template', 'grade'];
+
+    /** @var string[] Share types. */
+    const TYPES = ['share', 'grade', 'template'];
+
+    /** @var int Shares ending within this time are marked. */
+    const EXPIRING = WEEKSECS;
+
+    /** @var \moodle_url $url base url */
     private $url;
 
-    /**
-     * @var string $section current selected section
-     */
+    /** @var string $section current section */
     private $section;
 
-    /**
-     * @var string $tsort sort param column
-     */
-    private $tsort;
+    /** @var string $type share type filter (myshares) */
+    private $type = '';
 
-    /**
-     * @var int $tdir sort order ASC or DESC
-     */
-    private $tdir;
+    /** @var string $status status filter (grade) */
+    private $status = '';
 
-    /**
-     * @var object $config plugin config
-     */
+    /** @var string $query search text */
+    private $query = '';
+
+    /** @var string $sort sort field */
+    private $sort = '';
+
+    /** @var int $courseid course filter */
+    private $courseid = 0;
+
+    /** @var \stdClass $config plugin config */
     private $config;
+
+    /** @var array Prefetched records, see prefetch(). */
+    private $cache = [
+        'users' => [],
+        'courses' => [],
+        'files' => [],
+        'h5p' => [],
+        'libraries' => [],
+        'icons' => [],
+        'myshares' => [],
+        'grades' => [],
+        'cms' => [],
+        'roles' => [],
+        'groups' => [],
+        'teacher' => [],
+        'opengrades' => false,
+        'portfolio' => null,
+    ];
 
     /**
      * Construct the base stuff.
      *
-     * @param string $url
+     * @param \moodle_url $url
      * @param string $section
-     * @param string $tsort
-     * @param int $tdir
+     * @param string|null $tsort legacy sort parameter of the former table
+     * @param int|null $tdir legacy sort direction of the former table
      */
     public function __construct($url, $section, $tsort = null, $tdir = null) {
-        $this->url = $url;
-        $this->section = $section;
-        $this->tsort = $tsort;
-        $this->tdir = $tdir;
-
         $this->config = get_config('local_eportfolio');
+
+        // The former sections "myshared" and "mygrade" are now filters of "My shares".
+        if ($section === 'myshared') {
+            $section = 'myshares';
+            $this->type = 'share';
+        } else if ($section === 'mygrade') {
+            $section = 'myshares';
+            $this->type = 'grade';
+        }
+        $this->section = in_array($section, self::SECTIONS, true) ? $section : 'my';
+
+        $type = optional_param('type', $this->type, PARAM_ALPHA);
+        $this->type = ($this->section === 'myshares' && in_array($type, self::TYPES, true)) ? $type : '';
+
+        $status = optional_param('status', '', PARAM_ALPHA);
+        $this->status = ($this->section === 'grade' && in_array($status, ['open', 'graded'], true)) ? $status : '';
+
+        $this->query = trim(optional_param('q', '', PARAM_TEXT));
+        $this->courseid = optional_param('course', 0, PARAM_INT);
+
+        $legacysort = ['filename' => 'title', 'filetimecreated' => 'created', 'filetimemodified' => 'modified',
+                'sharestart' => 'shared'];
+        $sort = optional_param('sort', $legacysort[$tsort] ?? '', PARAM_ALPHA);
+        $this->sort = in_array($sort, $this->get_sort_fields(), true) ? $sort : $this->get_sort_fields()[0];
+
+        // Without JavaScript the view is switched with the GET form.
+        $view = optional_param('view', '', PARAM_ALPHA);
+        if (in_array($view, [appearance::VIEW_CARDS, appearance::VIEW_LIST], true)) {
+            set_user_preference('local_eportfolio_view', $view);
+        }
+
+        $this->url = new \moodle_url($url, ['section' => $this->section]);
     }
 
     /**
-     * Return the view.
+     * The current section.
+     *
+     * @return string
+     */
+    public function get_section(): string {
+        return $this->section;
+    }
+
+    /**
+     * Print the overview.
      *
      * @return void
      */
     public function display() {
-        global $OUTPUT;
+        global $OUTPUT, $PAGE;
 
-        // Output the file selector part and the navbar for the page.
-        $fileselector = new \stdClass();
+        $entries = $this->get_eportfolios();
+        $this->prefetch($entries);
 
-        // Get H5P content type Portfolio details for quickstart button.
-        $h5pportfoliodetails = self::get_h5p_portfolio();
-
-        // Display quickstart button if H5P Portfolio is installed and enabled.
-        if ($h5pportfoliodetails->enabled) {
-            $fileselector->quickstart = true;
-            $fileselector->quickstarturl =
-                    new \moodle_url('/local/eportfolio/create.php', ['library' => $h5pportfoliodetails->urlparam]);
+        $items = [];
+        foreach ($entries as $ent) {
+            $items[] = $this->get_item($ent);
         }
+        $items = $this->sort_items($items);
 
-        $fileselector->uploadh5pfile = new \moodle_url('/local/eportfolio/upload.php');;
-        $fileselector->createh5pfile = new \moodle_url('/local/eportfolio/create.php');;
-
-        $navitems = self::generate_navbar();
-
-        echo $OUTPUT->render_from_template('local_eportfolio/fileselector', $fileselector);
-        echo $OUTPUT->render_from_template('local_eportfolio/navbar', $navitems);
-
-        $entries = self::get_eportfolios();
-
-        if ($entries) {
-            // Let's build the table for displaying the results.
-
-            // Create overview table.
-            $table = new \flexible_table('eportfolios:' . $this->section);
-
-            $getcolumns = self::get_table_columns();
-            $table->define_columns($getcolumns);
-
-            $getheaders = self::get_table_headers();
-            $table->define_headers($getheaders);
-
-            $table->define_baseurl($this->url);
-            $table->set_attribute('class', 'table table-hover');
-            $table->sortable(true, 'filename', SORT_ASC);
-            $table->initialbars(true);
-            $table->no_sorting('actions');
-            $table->no_sorting('filesize');
-            $table->no_sorting('coursefullname');
-            $table->no_sorting('instancename');
-            $table->no_sorting('participants');
-            $table->no_sorting('grading');
-            $table->no_sorting('graded');
-            $table->no_sorting('sharedby');
-            $table->setup();
-
-            // Add a checkbox to select single files for download.
-            if ($this->section === 'my') {
-                $customdata = [];
-
-                foreach ($entries as $ent) {
-                    $customdata[$ent->fileid] = $ent->fileid;
-                }
-
-                $formurl = new \moodle_url('/local/eportfolio/download.php?sesskey=' . sesskey());
-                $formattributes = [
-                        'action' => $formurl,
-                        'method' => 'post',
-                        'id' => 'fileids',
-                ];
-
-                echo \html_writer::start_tag('form', $formattributes);
-
-                echo \html_writer::empty_tag('input',
-                        ['id' => 'fileids', 'type' => 'hidden', 'name' => 'fileids', 'value' => 'fileids',
-                                'alt' => get_string('overview:eportfolio:fileselect', 'local_eportfolio')]);
+        $visible = 0;
+        foreach ($items as &$item) {
+            $item['hidden'] = !$this->matches($item);
+            if (!$item['hidden']) {
+                $visible++;
             }
-
-            foreach ($entries as $ent) {
-
-                $gettabledata = self::get_table_data($ent);
-
-                $table->add_data($gettabledata);
-            }
-
-            $table->finish_html();
-
-            // Download is only available on the my page.
-            if ($this->section === 'my') {
-                echo \html_writer::empty_tag('input',
-                        ['class' => 'btn btn-primary mt-3', 'type' => 'submit', 'name' => 'submit',
-                                'value' => get_string('overview:eportfolio:downloadfiles', 'local_eportfolio'),
-                                'role' => 'button', 'alt' => get_string('overview:eportfolio:downloadfiles', 'local_eportfolio'),
-                                'title' => get_string('overview:eportfolio:downloadfiles', 'local_eportfolio')]);
-
-                echo \html_writer::end_tag('form');
-            }
-
-        } else {
-            // No files found for selected section.
-            $nofilesdata = new \stdClass();
-
-            $nofilesdata->infostring = get_string('overview:eportfolio:nofiles:' . $this->section, 'local_eportfolio');
-
-            echo $OUTPUT->render_from_template('local_eportfolio/nofiles', $nofilesdata);
         }
+        unset($item);
 
-        $footerdata = new \stdClass();
+        $context = [
+            'uniqid' => \html_writer::random_id('epf'),
+            'section' => $this->section,
+            'header' => $this->get_header(),
+            'nav' => $this->get_nav(),
+            'sectiontitle' => get_string('overview:section:' . $this->section, 'local_eportfolio'),
+            'hasitems' => !empty($items),
+            'items' => $items,
+            'iscards' => appearance::get_view() === appearance::VIEW_CARDS,
+            'toolbar' => $this->get_toolbar(),
+            'resultinfo' => get_string('overview:results', 'local_eportfolio', ['shown' => $visible, 'total' => count($items)]),
+            'noresults' => !empty($items) && $visible === 0,
+            'noresultsstate' => [
+                'iconkey' => 'a/search',
+                'iconcomponent' => 'core',
+                'h3' => true,
+                'heading' => get_string('overview:noresults:title', 'local_eportfolio'),
+                'text' => get_string('overview:noresults', 'local_eportfolio'),
+                'resetfilter' => true,
+            ],
+            'sectionempty' => $this->get_section_empty_state(),
+            'download' => ($this->section === 'my' && !empty($items)) ? [
+                'action' => (new \moodle_url('/local/eportfolio/download.php'))->out(false),
+                'sesskey' => sesskey(),
+                'total' => count($items),
+                'label' => get_string('overview:download:all', 'local_eportfolio', count($items)),
+            ] : false,
+        ];
 
-        // Get URL from config.
-        $config = get_config('local_eportfolio');
+        echo $OUTPUT->render_from_template('local_eportfolio/overview', $context);
 
-        if (!empty($config->helpandfaq)) {
-            $footerdata->helpfaqurl = $config->helpandfaq;
-        } else {
-            $footerdata->helpfaqurl = 'https://github.com/weqon/moodle-local_eportfolio/wiki';
-        }
-
-        echo $OUTPUT->render_from_template('local_eportfolio/footer', $footerdata);
-
+        $PAGE->requires->js_call_amd('local_eportfolio/overview', 'init', ['#' . $context['uniqid']]);
     }
 
     /**
      * Get ePortfolios by section.
      *
-     * @return mixed
+     * For the shared sections only the shares the current user is allowed to see are returned.
+     *
+     * @return array
      */
     public function get_eportfolios() {
         global $DB, $USER;
 
-        if ($this->section === 'my') {
-            // Only user specific files are stored here.
-            $sql = "SELECT * FROM {local_eportfolio}";
-        } else {
-            // If we are not in my ePortfolios section.
-            $sql = "SELECT * FROM {local_eportfolio_share}";
-        }
-
-        $params = [];
-
-        $whereclauses = [];
+        $params = ['usermodified' => (int) $USER->id];
 
         switch ($this->section) {
-            case 'my': // My personal ePortfolios.
-                $params['usermodified'] = (int) $USER->id;
-                $whereclauses[] = 'usermodified = :usermodified';
+            case 'my':
+                return $DB->get_records('local_eportfolio', ['usermodified' => $USER->id], 'timemodified DESC');
+            case 'myshares':
+                $where = 'usermodified = :usermodified';
                 break;
-            case 'myshared': // My ePortfolios shared for viewing.
+            case 'shared':
+                $where = 'shareoption = :shareoption AND usermodified <> :usermodified';
                 $params['shareoption'] = 'share';
-                $whereclauses[] = 'shareoption = :shareoption';
-                $params['usermodified'] = (int) $USER->id;
-                $whereclauses[] = 'usermodified = :usermodified';
                 break;
-            case 'mygrade': // My ePortfolios shared for grading.
+            case 'grade':
+                $where = 'shareoption = :shareoption AND usermodified <> :usermodified';
                 $params['shareoption'] = 'grade';
-                $whereclauses[] = 'shareoption = :shareoption';
-                $params['usermodified'] = (int) $USER->id;
-                $whereclauses[] = 'usermodified = :usermodified';
                 break;
-            case 'shared': // Shared ePortfolios with me for viewing.
-                // We will sort the results later. First we take all results.
-                // ToDo: Might be a performance issue, if there are too many results.
-                $params['shareoption'] = 'share';
-                $whereclauses[] = 'shareoption = :shareoption';
-                $params['usermodified'] = (int) $USER->id;
-                $whereclauses[] = 'usermodified != :usermodified';
-                break;
-            case 'grade': // Shared ePortfolios with me for grading.
-                $params['shareoption'] = 'grade';
-                $whereclauses[] = 'shareoption = :shareoption';
-                $params['usermodified'] = (int) $USER->id;
-                $whereclauses[] = 'usermodified != :usermodified';
-                break;
-            case 'template': // Shared ePortfolios as template.
+            case 'template':
+                $where = 'shareoption = :shareoption AND usermodified <> :usermodified';
                 $params['shareoption'] = 'template';
-                $whereclauses[] = 'shareoption = :shareoption';
-                $params['usermodified'] = (int) $USER->id;
-                $whereclauses[] = 'usermodified != :usermodified';
                 break;
         }
 
-        if (!empty($whereclauses)) {
-            $sql .= " WHERE ";
-            $sql .= "(" . implode(" AND ", $whereclauses) . ")";
+        // ToDo: Might be a performance issue, if there are too many results.
+        $eportfolios = $DB->get_records_select('local_eportfolio_share', $where, $params, 'timecreated DESC');
 
+        if ($this->section === 'myshares') {
+            return $eportfolios;
         }
-
-        // If tsort and tdir is set.
-        $sortorder = '';
-
-        if ($this->tsort) {
-
-            $orderby = self::get_sort_order($this->tdir);
-
-            if ($this->tsort === 'filename') {
-                $orderbyfield = 'title';
-            } else if ($this->tsort === 'filetimecreated') {
-                $orderbyfield = 'timecreated';
-            } else if ($this->tsort === 'filetimemodified') {
-                $orderbyfield = 'timemodified';
-            } else if ($this->tsort === 'sharestart') {
-                $orderbyfield = 'timecreated';
-            } else if ($this->tsort === 'shareend') {
-                $orderbyfield = 'enddate';
-            }
-
-            $sortorder = " ORDER BY " . $orderbyfield . " " . $orderby;
-
-        }
-
-        if (!empty($sortorder)) {
-            $sql .= $sortorder;
-        }
-
-        $eportfolios = $DB->get_records_sql($sql, $params);
-
-        $returneports = [];
 
         // Check, if user is enrolled in same course as the ePortfolio was shared.
-        if ($this->section === 'shared' || $this->section === 'grade' || $this->section === 'template') {
+        $returneports = [];
+        $now = time();
 
-            foreach ($eportfolios as $eport) {
-                // Skip shares of courses that have been deleted in the meantime.
-                $coursecontext = \context_course::instance($eport->courseid, IGNORE_MISSING);
-                if (empty($coursecontext)) {
-                    continue;
-                }
+        foreach ($eportfolios as $eport) {
+            // Skip shares of courses that have been deleted in the meantime.
+            $coursecontext = \context_course::instance($eport->courseid, IGNORE_MISSING);
+            if (empty($coursecontext)) {
+                continue;
+            }
 
-                if (is_siteadmin($USER->id)) {
-                    $returneports[] = $eport;
-                    continue;
-                }
+            if (is_siteadmin($USER->id)) {
+                $returneports[] = $eport;
+                continue;
+            }
 
-                $now = time();
+            $active = ($eport->enddate == 0 || $eport->enddate >= $now);
+            if (!$active) {
+                continue;
+            }
 
-                // Check for explicit user shares.
-                $allowedusers = !empty($eport->enrolled) ? explode(',', $eport->enrolled) : [];
-                if (in_array($USER->id, $allowedusers) && ($eport->enddate == 0 || $eport->enddate >= $now)) {
-                    $returneports[] = $eport;
-                    continue;
-                }
+            // Check for explicit user shares.
+            $allowedusers = !empty($eport->enrolled) ? local_eportfolio_explode_ids($eport->enrolled) : [];
+            if (in_array((int) $USER->id, $allowedusers, true)) {
+                $returneports[] = $eport;
+                continue;
+            }
 
-                // Check for course-wide share.
-                if (!empty($eport->fullcourse) && $eport->fullcourse == 1 && is_enrolled($coursecontext, $USER) &&
-                        ($eport->enddate == 0 || $eport->enddate >= $now)) {
-                    $returneports[] = $eport;
-                    continue;
-                }
+            // Check for course-wide share.
+            if (!empty($eport->fullcourse) && $eport->fullcourse == 1 && is_enrolled($coursecontext, $USER)) {
+                $returneports[] = $eport;
+                continue;
+            }
 
-                if (!empty($eport->roles)) {
-                    $roleids = explode(',', $eport->roles);
-                    foreach ($roleids as $roleid) {
-                        $roleid = (int) $roleid;
-                        if (\user_has_role_assignment($USER->id, $roleid, $coursecontext->id)
-                                && is_enrolled($coursecontext, $USER)
-                                && ($eport->enddate == 0 || $eport->enddate >= $now)
-                        ) {
-                            $returneports[] = $eport;
-                            continue 2;
-                        }
+            if (!empty($eport->roles) && is_enrolled($coursecontext, $USER)) {
+                foreach (local_eportfolio_explode_ids($eport->roles) as $roleid) {
+                    if (\user_has_role_assignment($USER->id, $roleid, $coursecontext->id)) {
+                        $returneports[] = $eport;
+                        continue 2;
                     }
-                }
-
-                // Check for group shares.
-                $allowedgroups = !empty($eport->coursegroups) ? explode(',', $eport->coursegroups) : [];
-                $ingroup = false;
-                foreach ($allowedgroups as $groupid) {
-                    if (groups_is_member((int) $groupid, $USER->id)) {
-                        $ingroup = true;
-                        break;
-                    }
-                }
-
-                if ($ingroup  && ($eport->enddate == 0 || $eport->enddate >= $now)) {
-                    $returneports[] = $eport;
-                    continue;
                 }
             }
 
-            return $returneports;
-
+            // Check for group shares.
+            foreach (local_eportfolio_explode_ids($eport->coursegroups) as $groupid) {
+                if (groups_is_member($groupid, $USER->id)) {
+                    $returneports[] = $eport;
+                    continue 2;
+                }
+            }
         }
 
-        return $eportfolios;
-
+        return $returneports;
     }
 
     /**
-     *  Output content based on set sort order.
+     * Load the records needed for the entries with as few queries as possible.
      *
-     * @param int $sortorder
-     * @return int|void
+     * @param array $entries
+     * @return void
      */
-    private function get_sort_order($sortorder) {
-        switch ($sortorder) {
-            case '3':
-                return 'DESC';
-                break;
-            case '4':
-                return 'ASC';
-                break;
-            default:
-                return 'ASC';
-        }
-    }
-
-    /**
-     * Define columns for the table.
-     *
-     * @return string|string[]
-     */
-    private function get_table_columns() {
-
-        $columns = '';
-
-        switch ($this->section) {
-            case 'my':
-                $columns = [
-                        'filename',
-                        'filetimecreated',
-                        'filetimemodified',
-                        'filesize',
-                        'actions',
-                ];
-                break;
-            case 'myshared':
-                $columns = [
-                        'filename',
-                        'filetimemodified',
-                        'filesize',
-                        'coursefullname',
-                        'participants',
-                        'sharestart',
-                        'shareend',
-                        'actions',
-                ];
-                break;
-            case 'mygrade':
-                $columns = [
-                        'filename',
-                        'filetimemodified',
-                        'filesize',
-                        'coursefullname',
-                        'instancename',
-                        'sharestart',
-                        'grading',
-                        'actions',
-                ];
-                break;
-            case 'grade':
-                $columns = [
-                        'filename',
-                        'sharedby',
-                        'coursefullname',
-                        'instancename',
-                        'sharestart',
-                        'graded',
-                        'actions',
-                ];
-                break;
-            case 'shared':
-            case 'template':
-                $columns = [
-                        'filename',
-                        'sharedby',
-                        'coursefullname',
-                        'sharestart',
-                        'shareend',
-                        'actions',
-                ];
-                break;
-        }
-
-        return $columns;
-
-    }
-
-    /**
-     * Define table headers.
-     *
-     * @return array|string
-     */
-    private function get_table_headers() {
-
-        $headers = '';
-
-        switch ($this->section) {
-            case 'my':
-                $headers = [
-                        get_string('overview:table:filename', 'local_eportfolio'),
-                        get_string('overview:table:filetimecreated', 'local_eportfolio'),
-                        get_string('overview:table:filetimemodified', 'local_eportfolio'),
-                        get_string('overview:table:filesize', 'local_eportfolio'),
-                        get_string('overview:table:actions', 'local_eportfolio'),
-                ];
-                break;
-            case 'myshared':
-                $headers = [
-                        get_string('overview:table:filename', 'local_eportfolio'),
-                        get_string('overview:table:filetimemodified', 'local_eportfolio'),
-                        get_string('overview:table:filesize', 'local_eportfolio'),
-                        get_string('overview:table:coursefullname', 'local_eportfolio'),
-                        get_string('overview:table:participants', 'local_eportfolio'),
-                        get_string('overview:table:sharestart', 'local_eportfolio'),
-                        get_string('overview:table:shareend', 'local_eportfolio'),
-                        get_string('overview:table:actions', 'local_eportfolio'),
-                ];
-                break;
-            case 'mygrade':
-                $headers = [
-                        get_string('overview:table:filename', 'local_eportfolio'),
-                        get_string('overview:table:filetimemodified', 'local_eportfolio'),
-                        get_string('overview:table:filesize', 'local_eportfolio'),
-                        get_string('overview:table:coursefullname', 'local_eportfolio'),
-                        get_string('overview:table:instancename', 'local_eportfolio'),
-                        get_string('overview:table:sharestart', 'local_eportfolio'),
-                        get_string('overview:table:grading', 'local_eportfolio'),
-                        get_string('overview:table:actions', 'local_eportfolio'),
-                ];
-                break;
-            case 'grade':
-                $headers = [
-                        get_string('overview:table:filename', 'local_eportfolio'),
-                        get_string('overview:table:sharedby', 'local_eportfolio'),
-                        get_string('overview:table:coursefullname', 'local_eportfolio'),
-                        get_string('overview:table:instancename', 'local_eportfolio'),
-                        get_string('overview:table:sharestart', 'local_eportfolio'),
-                        get_string('overview:table:graded', 'local_eportfolio'),
-                        get_string('overview:table:actions', 'local_eportfolio'),
-                ];
-                break;
-            case 'shared':
-            case 'template':
-                $headers = [
-                        get_string('overview:table:filename', 'local_eportfolio'),
-                        get_string('overview:table:sharedby', 'local_eportfolio'),
-                        get_string('overview:table:coursefullname', 'local_eportfolio'),
-                        get_string('overview:table:sharestart', 'local_eportfolio'),
-                        get_string('overview:table:shareend', 'local_eportfolio'),
-                        get_string('overview:table:actions', 'local_eportfolio'),
-                ];
-                break;
-        }
-
-        return $headers;
-    }
-
-    /**
-     * Get data to fill the table.
-     *
-     * @param \stdClass $ent
-     * @return array|void
-     */
-    private function get_table_data($ent) {
+    private function prefetch(array $entries): void {
         global $DB, $USER;
 
-        $actions = '';
-        $filewasdeleted = false;
+        $userids = [];
+        $courseids = [];
+        $fileids = [];
 
-        // View url - same for all.
+        foreach ($entries as $ent) {
+            if (!empty($ent->usermodified)) {
+                $userids[(int) $ent->usermodified] = true;
+            }
+            if (!empty($ent->courseid)) {
+                $courseids[(int) $ent->courseid] = true;
+            }
+            foreach (['fileid', 'fileidcontext'] as $field) {
+                if (!empty($ent->$field)) {
+                    $fileids[(int) $ent->$field] = true;
+                }
+            }
+            if ($this->section === 'myshares') {
+                foreach (local_eportfolio_explode_ids($ent->enrolled) as $uid) {
+                    $userids[$uid] = true;
+                }
+            }
+        }
+
+        // My shares, to show where each of my ePortfolios is shared.
+        if ($this->section === 'my') {
+            $shares = $DB->get_records('local_eportfolio_share', ['usermodified' => $USER->id], 'timecreated ASC');
+            foreach ($shares as $share) {
+                $this->cache['myshares'][(int) $share->eportid][] = $share;
+                $courseids[(int) $share->courseid] = true;
+            }
+        }
+
+        if ($userids) {
+            $this->cache['users'] = $DB->get_records_list('user', 'id', array_keys($userids));
+        }
+        if ($courseids) {
+            $this->cache['courses'] = $DB->get_records_list('course', 'id', array_keys($courseids), '',
+                    'id, fullname, shortname, visible');
+        }
+        if ($fileids) {
+            $fs = get_file_storage();
+            foreach ($DB->get_records_list('files', 'id', array_keys($fileids)) as $filerecord) {
+                $this->cache['files'][(int) $filerecord->id] = $fs->get_file_instance($filerecord);
+            }
+
+            $hashes = [];
+            foreach ($this->cache['files'] as $file) {
+                $hashes[] = $file->get_pathnamehash();
+            }
+            if ($hashes) {
+                foreach ($DB->get_records_list('h5p', 'pathnamehash', $hashes, '', 'id, pathnamehash, jsoncontent, mainlibraryid')
+                        as $h5p) {
+                    $this->cache['h5p'][$h5p->pathnamehash] = $h5p;
+                }
+                $libraryids = array_filter(array_unique(array_column($this->cache['h5p'], 'mainlibraryid')));
+                if ($libraryids) {
+                    $this->cache['libraries'] = $DB->get_records_list('h5p_libraries', 'id', $libraryids, '',
+                            'id, machinename, title, majorversion, minorversion');
+                }
+            }
+        }
+
+        // Grades of the shares for grading.
+        if (in_array($this->section, ['myshares', 'grade'], true) && $this->grade_table_exists()) {
+            $contextids = [];
+            foreach ($entries as $ent) {
+                if (!empty($ent->shareoption) && $ent->shareoption === 'grade' && !empty($ent->fileidcontext)) {
+                    $contextids[(int) $ent->fileidcontext] = true;
+                }
+            }
+            if ($contextids) {
+                foreach ($DB->get_records_list('eportfolio_grade', 'fileidcontext', array_keys($contextids)) as $grade) {
+                    $this->cache['grades'][$grade->courseid . '-' . $grade->userid . '-' . $grade->fileidcontext . '-' .
+                            $grade->cmid] = $grade;
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether the table of mod_eportfolio exists.
+     *
+     * @return bool
+     */
+    private function grade_table_exists(): bool {
+        global $DB;
+        static $exists = null;
+        if ($exists === null) {
+            $exists = $DB->get_manager()->table_exists('eportfolio_grade');
+        }
+        return $exists;
+    }
+
+    /**
+     * Template context of one entry (card or list row).
+     *
+     * @param \stdClass $ent record of local_eportfolio (section my) or local_eportfolio_share
+     * @return array
+     */
+    private function get_item(\stdClass $ent): array {
+        $title = $this->get_title($ent);
+        $file = $this->get_entry_file($ent);
+        $course = $this->get_course($ent->courseid ?? 0);
+        $owner = $this->cache['users'][(int) $ent->usermodified] ?? null;
+        $ownername = ($owner) ? fullname($owner) : '';
+
         $viewurl = new \moodle_url('/local/eportfolio/view.php', ['id' => $ent->id, 'section' => $this->section]);
-        $actions .= self::action_button_view($viewurl);
 
-        // First get the file for the following steps.
-        $fs = get_file_storage();
+        $item = [
+            'id' => (int) $ent->id,
+            'title' => $title,
+            'viewurl' => $viewurl->out(false),
+            'description' => '',
+            'icon' => $this->get_icon($file),
+            'meta' => [],
+            'chips' => [],
+            'badges' => [],
+            'menu' => [],
+            'primary' => false,
+            'secondary' => false,
+            'select' => false,
+            'type' => $ent->shareoption ?? '',
+            'status' => '',
+            'courseid' => (int) ($ent->courseid ?? 0),
+            'created' => (int) $ent->timecreated,
+            'modified' => (int) $ent->timemodified,
+            'shared' => (int) $ent->timecreated,
+            'searchparts' => [$title],
+        ];
 
-        // The file might be missing, so every access to it has to be checked.
-        if ($ent->title) {
-            $file = (!empty($ent->fileid)) ? $fs->get_file_by_id($ent->fileid) : false;
-            $filename = $ent->title;
-        } else if (!empty($ent->shareoption) && $ent->shareoption === 'grade') {
-            $file = (!empty($ent->fileidcontext)) ? $fs->get_file_by_id($ent->fileidcontext) : false;
-            $filename = ($file) ? $file->get_filename() : '';
-            if ($ent->fileid === '0') {
-                // In case, the file was deleted, but still shared for grading.
-                // Show hint, that the shared for grading eportfolio was deleted by the user.
-                $filewasdeleted = true;
+        if ($this->section === 'my') {
+            return $this->get_item_my($ent, $item, $file);
+        }
+
+        // All sections with shares.
+        if ($course) {
+            $item['meta'][] = [
+                'label' => get_string('overview:meta:course', 'local_eportfolio'),
+                'text' => $course->name,
+                'url' => $course->url,
+            ];
+            $item['searchparts'][] = $course->name;
+        } else {
+            $item['meta'][] = [
+                'label' => get_string('overview:meta:course', 'local_eportfolio'),
+                'text' => get_string('overview:coursedeleted', 'local_eportfolio'),
+            ];
+        }
+
+        if ($this->section !== 'myshares') {
+            $ownertext = $ownername ?: get_string('na', 'local_eportfolio');
+            if ($this->section === 'shared' && !empty($this->config->disableuserselection) &&
+                    !$this->is_grading_teacher((int) $ent->courseid)) {
+                $ownertext = get_string('overview:table:participants:anonymous', 'local_eportfolio');
             }
-        } else {
-            $file = (!empty($ent->fileid)) ? $fs->get_file_by_id($ent->fileid) : false;
-            $filename = ($file) ? (string) self::get_h5p_title($file->get_pathnamehash()) : '';
-            if ($filename === '' && $file) {
-                $filename = $file->get_filename();
-            }
+            $item['meta'][] = ['label' => get_string('overview:table:sharedby', 'local_eportfolio'), 'text' => $ownertext];
+            $item['searchparts'][] = $ownertext;
         }
 
-        if (!empty($file)) {
-            $filesize = display_size($file->get_filesize());
-        } else {
-            $filesize = './';
-        }
+        $item['meta'][] = $this->date_meta(get_string('overview:table:sharestart', 'local_eportfolio'), $ent->timecreated);
 
-        // The title is entered by the user or comes from the H5P file. It must be escaped for the output.
-        // Use $filename for templates (they escape on their own) and $filenamehtml for HTML built here.
-        $filename = (string) $filename;
-        $filenamehtml = s($filename);
-
-        // Course and user are needed in most sections. Both might have been deleted in the meantime.
-        $course = false;
-        $coursecontext = false;
-        $courseurlfull = './.';
-        if (!empty($ent->courseid)) {
-            $course = $DB->get_record('course', ['id' => $ent->courseid]);
-            $coursecontext = \context_course::instance($ent->courseid, IGNORE_MISSING);
-        }
-        if (!empty($course) && !empty($coursecontext)) {
-            $courseurl = new \moodle_url('/course/view.php', ['id' => $ent->courseid]);
-            $courseurlfull = \html_writer::link($courseurl,
-                    format_string($course->fullname, true, ['context' => $coursecontext]));
-        } else {
-            $course = false;
-        }
-
-        $user = $DB->get_record('user', ['id' => $ent->usermodified]);
-        $userfullname = ($user) ? s(fullname($user)) : './.';
+        $this->add_enddate_details($ent, $item);
 
         switch ($this->section) {
-            case 'my':
-
-                // Share URL.
-                $shareurl = new \moodle_url('/local/eportfolio/share.php', ['id' => $ent->id, 'step' => '0']);
-                $actions .= self::action_button_share($shareurl);
-
-                $editurl = new \moodle_url('/local/eportfolio/edit.php', ['id' => $ent->id, 'section' => 'my']);
-                $actions .= self::action_button_edit($editurl);
-
-                // Delete URL.
-                $deleteurl = new \moodle_url('/local/eportfolio/actions.php', ['id' => $ent->id, 'sesskey' => sesskey(),
-                        'action' => 'delete']);
-                $actions .= self::action_button_delete($deleteurl, $filename);
-
-                // Add a checkbox to download the file.
-                $checkboxform = \html_writer::empty_tag('input', ['id' => $ent->fileid, 'type' => 'checkbox',
-                        'value' => $ent->fileid, 'name' => 'fileids[]', 'class' => 'me-3',
-                        'alt' => get_string('overview:eportfolio:fileselect', 'local_eportfolio')]);
-
-                // Add a hint if file is uploaded/shared as template and an undo icon to stop sharing as template.
-                $istemplatefile = '';
-
-                $checktemplate = $DB->get_record('local_eportfolio_share', ['eportid' => $ent->id, 'usermodified' => $USER->id,
-                        'shareoption' => 'template', 'fileid' => $ent->fileid], '*', IGNORE_MULTIPLE);
-
-                if (!empty($checktemplate)) {
-
-                    $istemplatefile =
-                            \html_writer::tag('i', '', ['class' => 'icon fa fa-info-circle fa-fw ms-3', 'data-bs-toggle' => 'tooltip',
-                                    'data-bs-placement' => 'right', 'role' => 'img',
-                                    'title' => get_string('overview:table:istemplate', 'local_eportfolio'),
-                                    'aria-label' => get_string('overview:table:istemplate', 'local_eportfolio')]);
-
-                    // Undo URL.
-                    // We need the entry from local_eportfolio_share.
-                    // A template can be shared with more than one course, so there might be several entries.
-                    $eportshared = $DB->get_record('local_eportfolio_share', ['eportid' => $ent->id, 'fileid' => $ent->fileid,
-                            'shareoption' => 'template'], '*', IGNORE_MULTIPLE);
-
-                    if (!empty($eportshared)) {
-                        $undourl =
-                                new \moodle_url('/local/eportfolio/actions.php',
-                                        ['id' => $eportshared->id, 'section' => $this->section,
-                                                'sesskey' => sesskey(), 'action' => 'undo']);
-                        $actions .= self::action_button_undo($undourl, $filename, true);
-                    }
-
-                }
-
-                $tabledata = [
-                        $checkboxform . \html_writer::link($viewurl, $filenamehtml . $istemplatefile,
-                                ['title' => get_string('overview:table:viewfile', 'local_eportfolio')]),
-                        date('d.m.Y', $ent->timecreated),
-                        date('d.m.Y', $ent->timemodified),
-                        $filesize,
-                        $actions,
-                ];
-
-                return $tabledata;
-
-            case 'myshared':
-
-                // Undo URL.
-                $undourl = new \moodle_url('/local/eportfolio/actions.php', ['id' => $ent->id, 'section' => $this->section,
-                        'sesskey' => sesskey(), 'action' => 'undo']);
-                $actions .= self::action_button_undo($undourl, $filename, false);
-
-                // Additional entry details.
-                $sharestart = date('d.m.Y', $ent->timecreated);
-                $shareend = (!empty($ent->enddate)) ? date('d.m.Y', $ent->enddate) : './.';
-
-                // Get participants who have access to my shared eportfolios.
-                // Not available, if the course was deleted.
-                $sharedwith = './.';
-
-                if (!empty($course)) {
-                    $participants = local_eportfolio_get_shared_participants($ent->courseid, $ent->fullcourse,
-                            $ent->enrolled, $ent->roles, $ent->coursegroups);
-
-                    if (is_array($participants)) {
-                        // List of user names.
-                        $sharedwith = implode(', ', array_map('s', $participants));
-                    } else {
-                        $sharedwith = $participants;
-                    }
-                }
-
-                $tabledata = [
-                        \html_writer::link($viewurl, $filenamehtml,
-                                ['title' => get_string('overview:table:viewfile', 'local_eportfolio')]),
-                        date('d.m.Y', $ent->timemodified),
-                        $filesize,
-                        $courseurlfull,
-                        $sharedwith,
-                        $sharestart,
-                        $shareend,
-                        $actions,
-                ];
-
-                return $tabledata;
-
-            case 'mygrade':
-
-                $sharestart = date('d.m.Y', $ent->timecreated);
-
-                // Check, if the course module is still available and visible.
-                $grading = self::get_grading_details($ent, !empty($course));
-                $cmid = $grading->cmid;
-                $instanceurlfull = $grading->instancelink;
-                $gradeexists = $grading->grade;
-                $grade = './.';
-
-                if (!empty($cmid)) {
-                    // Grade URL is only visible, if the CM is available and visible.
-                    $gradeurl = new \moodle_url('/mod/eportfolio/grade.php', ['id' => $cmid, 'eportid' => $ent->id]);
-                    $actions .= self::action_button_grade($gradeurl);
-
-                    if ($gradeexists) {
-                        $grade = s($gradeexists->grade) . ' %';
-                    }
-
-                    // Check, if a feedback file was uploaded. The file might be missing.
-                    if ($gradeexists && !empty($gradeexists->feedbackfileid)) {
-
-                        $fs = get_file_storage();
-                        $feedbackfile = $fs->get_file_by_id($gradeexists->feedbackfileid);
-
-                        if ($feedbackfile) {
-                            $feedbackfileurl = \moodle_url::make_pluginfile_url($feedbackfile->get_contextid(),
-                                    $feedbackfile->get_component(), $feedbackfile->get_filearea(), $feedbackfile->get_itemid(),
-                                    $feedbackfile->get_filepath(), $feedbackfile->get_filename(), false);
-
-                            $feedbackfilebutton =
-                                    self::action_button_feedback_file($feedbackfileurl, $feedbackfile->get_filename());
-
-                            $grade .= $feedbackfilebutton;
-                        }
-                    }
-                }
-
-                $filedeleted = '';
-
-                if (empty($ent->fileid)) {
-                    $filewasdeleted = true;
-                }
-
-                if ($filewasdeleted) {
-
-                    $filedeleted =
-                            \html_writer::tag('i', '', ['class' => 'icon fa fa-info-circle fa-fw ms-3 text-danger',
-                                    'data-bs-toggle' => 'tooltip', 'data-bs-placement' => 'right', 'role' => 'img',
-                                    'title' => get_string('overview:table:filedeleted', 'local_eportfolio'),
-                                    'aria-label' => get_string('overview:table:filedeleted', 'local_eportfolio')]);
-                }
-
-                $tabledata = [
-                        \html_writer::link($viewurl, $filenamehtml . $filedeleted,
-                                ['title' => get_string('overview:table:viewfile', 'local_eportfolio')]),
-                        date('d.m.Y', $ent->timemodified),
-                        $filesize,
-                        $courseurlfull,
-                        $instanceurlfull,
-                        $sharestart,
-                        $grade,
-                        $actions,
-                ];
-
-                return $tabledata;
-
+            case 'myshares':
+                return $this->get_item_myshares($ent, $item, $course);
             case 'shared':
-
-                // Additional entry details.
-                $sharestart = date('d.m.Y', $ent->timecreated);
-                $shareend = (!empty($ent->enddate)) ? date('d.m.Y', $ent->enddate) : './.';
-
-                // Check if current user is grading teacher.
-                $isgradingteacher = false;
-                if (!empty($coursecontext)) {
-                    $isgradingteacher = local_eportfolio_is_grading_teacher($this->config, $coursecontext);
-                }
-
-                if (!empty($this->config->disableuserselection) && !$isgradingteacher) {
-                    $userfullname = get_string('overview:table:participants:anonymous', 'local_eportfolio');
-                }
-
-                $tabledata = [
-                        \html_writer::link($viewurl, $filenamehtml,
-                                ['title' => get_string('overview:table:viewfile', 'local_eportfolio')]),
-                        $userfullname,
-                        $courseurlfull,
-                        $sharestart,
-                        $shareend,
-                        $actions,
-                ];
-
-                return $tabledata;
-
+                $item['primary'] = ['url' => $item['viewurl'], 'label' => get_string('overview:action:open', 'local_eportfolio'),
+                        'outline' => true];
+                return $item;
             case 'grade':
-
-                $hasgrade = get_string('overview:table:graded:pending', 'local_eportfolio');
-
-                // Check, if the course module is (still) available and visible.
-                $grading = self::get_grading_details($ent, !empty($course));
-                $cmid = $grading->cmid;
-                $instanceurlfull = $grading->instancelink;
-                $gradeexists = $grading->grade;
-
-                if (!empty($cmid)) {
-                    // Grade URL is only visible, if the CM is available and visible.
-                    $gradeurl = new \moodle_url('/mod/eportfolio/grade.php', ['id' => $cmid, 'eportid' => $ent->id]);
-                    $actions .= self::action_button_grade($gradeurl);
-
-                    if ($gradeexists) {
-                        $hasgrade = get_string('overview:table:graded:done', 'local_eportfolio') . ' ' .
-                                s($gradeexists->grade) . ' %';
-                    }
-
-                }
-
-                // Additional entry details.
-                $sharestart = date('d.m.Y', $ent->timecreated);
-
-                $tabledata = [
-                        \html_writer::link($viewurl, $filenamehtml,
-                                ['title' => get_string('overview:table:viewfile', 'local_eportfolio')]),
-                        $userfullname,
-                        $courseurlfull,
-                        $instanceurlfull,
-                        $sharestart,
-                        $hasgrade,
-                        $actions,
-                ];
-
-                return $tabledata;
-
+                return $this->get_item_grade($ent, $item, $course);
             case 'template':
-
-                // Create new URL with action "reuse" and create a copy from existing file in user context -> index.php.
                 $useurl = new \moodle_url('/local/eportfolio/actions.php', ['id' => $ent->id, 'sesskey' => sesskey(),
-                        'courseid' => $ent->courseid, 'action' => 'reuse']);
-                $actions .= self::action_button_reuse($useurl, $filename);
-
-                $sharestart = date('d.m.Y', $ent->timecreated);
-                $shareend = (!empty($ent->enddate)) ? date('d.m.Y', $ent->enddate) : './.';
-
-                $tabledata = [
-                        \html_writer::link($viewurl, $filenamehtml,
-                                ['title' => get_string('overview:table:viewfile', 'local_eportfolio')]),
-                        $userfullname,
-                        $courseurlfull,
-                        $sharestart,
-                        $shareend,
-                        $actions,
+                        'courseid' => $ent->courseid, 'action' => 'reuse', 'section' => 'template']);
+                $item['primary'] = [
+                    'url' => $useurl->out(false),
+                    'label' => get_string('overview:action:usetemplate', 'local_eportfolio'),
+                    'accent' => true,
+                    'action' => 'usetemplate',
                 ];
-
-                return $tabledata;
+                $item['secondary'] = [
+                    'url' => $item['viewurl'],
+                    'label' => get_string('overview:action:preview', 'local_eportfolio'),
+                    'action' => 'preview',
+                ];
+                return $item;
         }
 
+        return $item;
+    }
+
+    /**
+     * Details of one of my ePortfolios.
+     *
+     * @param \stdClass $ent
+     * @param array $item
+     * @param \stored_file|null $file
+     * @return array
+     */
+    private function get_item_my(\stdClass $ent, array $item, $file): array {
+        $title = $item['title'];
+
+        $item['description'] = !empty($ent->description) ? shorten_text(format_string($ent->description), 180) : '';
+        if ($item['description'] !== '') {
+            $item['searchparts'][] = $item['description'];
+        }
+        $item['meta'][] = $this->date_meta(get_string('overview:table:filetimemodified', 'local_eportfolio'), $ent->timemodified);
+        $item['meta'][] = [
+            'label' => get_string('overview:table:filesize', 'local_eportfolio'),
+            'text' => ($file) ? display_size($file->get_filesize()) : get_string('overview:filemissing', 'local_eportfolio'),
+        ];
+
+        // Where is this ePortfolio shared?
+        $counts = array_fill_keys(self::TYPES, 0);
+        $templateshares = [];
+        foreach ($this->cache['myshares'][(int) $ent->id] ?? [] as $share) {
+            if (isset($counts[$share->shareoption])) {
+                $counts[$share->shareoption]++;
+            }
+            if ($share->shareoption === 'template' && (int) $share->fileid === (int) $ent->fileid) {
+                $templateshares[] = $share;
+            }
+        }
+        foreach ($counts as $type => $count) {
+            if ($count) {
+                $item['chips'][] = [
+                    'type' => $type,
+                    'count' => $count,
+                    'text' => get_string('overview:chip:' . $type, 'local_eportfolio', $count),
+                ];
+            }
+        }
+
+        if (!empty($ent->fileid)) {
+            $item['select'] = [
+                'fileid' => (int) $ent->fileid,
+                'label' => get_string('overview:select', 'local_eportfolio', $title),
+            ];
+        }
+
+        $shareurl = new \moodle_url('/local/eportfolio/share.php', ['id' => $ent->id]);
+        $item['primary'] = [
+            'url' => $shareurl->out(false),
+            'label' => get_string('overview:action:share', 'local_eportfolio'),
+            'outline' => true,
+            'icon' => 'i/share',
+        ];
+
+        $item['menu'][] = ['url' => $item['viewurl'], 'label' => get_string('overview:action:open', 'local_eportfolio'),
+                'icon' => 'i/search'];
+        $editurl = new \moodle_url('/local/eportfolio/edit.php', ['id' => $ent->id, 'section' => 'my']);
+        $item['menu'][] = ['url' => $editurl->out(false), 'label' => get_string('overview:action:edit', 'local_eportfolio'),
+                'icon' => 'i/edit'];
+        if (!empty($ent->fileid)) {
+            $downloadurl = new \moodle_url('/local/eportfolio/download.php', ['fileids[]' => $ent->fileid,
+                    'sesskey' => sesskey()]);
+            $item['menu'][] = ['url' => $downloadurl->out(false),
+                    'label' => get_string('overview:action:download', 'local_eportfolio'), 'icon' => 't/download'];
+        }
+
+        foreach ($templateshares as $share) {
+            $course = $this->get_course($share->courseid);
+            $coursename = ($course) ? $course->name : get_string('overview:coursedeleted', 'local_eportfolio');
+            $undourl = new \moodle_url('/local/eportfolio/actions.php', ['id' => $share->id, 'section' => 'my',
+                    'sesskey' => sesskey(), 'action' => 'undo']);
+            $item['menu'][] = [
+                'url' => $undourl->out(false),
+                'label' => get_string('overview:action:unsharetemplate', 'local_eportfolio', $coursename),
+                'icon' => 'e/undo',
+                'action' => 'unshare',
+                'actionid' => (int) $share->id,
+                'actiontype' => 'template',
+                'actioncourse' => $coursename,
+                'divider' => empty($item['hasdivider']),
+            ];
+            $item['hasdivider'] = true;
+        }
+
+        $deleteurl = new \moodle_url('/local/eportfolio/actions.php', ['id' => $ent->id, 'sesskey' => sesskey(),
+                'action' => 'delete', 'section' => 'my']);
+        $item['menu'][] = [
+            'url' => $deleteurl->out(false),
+            'label' => get_string('overview:action:delete', 'local_eportfolio'),
+            'icon' => 'i/delete',
+            'danger' => true,
+            'action' => 'delete',
+            'actionid' => (int) $ent->id,
+            'sharecount' => $counts['share'] + $counts['template'],
+            'divider' => true,
+        ];
+
+        return $item;
+    }
+
+    /**
+     * Details of one of my shares.
+     *
+     * @param \stdClass $ent
+     * @param array $item
+     * @param \stdClass|null $course
+     * @return array
+     */
+    private function get_item_myshares(\stdClass $ent, array $item, $course): array {
+        $item['chips'][] = [
+            'type' => $ent->shareoption,
+            'text' => get_string('overview:type:' . $ent->shareoption, 'local_eportfolio'),
+        ];
+
+        if ($course) {
+            $audience = $this->get_audience($ent);
+            if ($audience !== '') {
+                $item['meta'][] = ['label' => get_string('overview:table:participants', 'local_eportfolio'),
+                        'text' => $audience];
+            }
+        }
+
+        $item['primary'] = ['url' => $item['viewurl'], 'label' => get_string('overview:action:open', 'local_eportfolio'),
+                'outline' => true];
+
+        if ($ent->shareoption === 'grade') {
+            $this->add_grade_details($ent, $item, $course, false);
+            if (empty($ent->fileid)) {
+                $item['badges'][] = ['variant' => 'secondary', 'icon' => 'i/info',
+                        'text' => get_string('overview:status:originaldeleted', 'local_eportfolio')];
+            }
+        } else {
+            $undourl = new \moodle_url('/local/eportfolio/actions.php', ['id' => $ent->id, 'section' => 'myshares',
+                    'sesskey' => sesskey(), 'action' => 'undo']);
+            $item['menu'][] = ['url' => $item['viewurl'], 'label' => get_string('overview:action:open', 'local_eportfolio'),
+                    'icon' => 'i/search'];
+            $item['menu'][] = [
+                'url' => $undourl->out(false),
+                'label' => get_string('overview:action:unshare', 'local_eportfolio'),
+                'icon' => 'e/undo',
+                'danger' => true,
+                'action' => 'unshare',
+                'actionid' => (int) $ent->id,
+                'actiontype' => $ent->shareoption,
+                'actioncourse' => ($course) ? $course->name : get_string('overview:coursedeleted', 'local_eportfolio'),
+                'divider' => true,
+            ];
+        }
+
+        return $item;
+    }
+
+    /**
+     * Details of an ePortfolio shared with me for grading.
+     *
+     * @param \stdClass $ent
+     * @param array $item
+     * @param \stdClass|null $course
+     * @return array
+     */
+    private function get_item_grade(\stdClass $ent, array $item, $course): array {
+        $item['primary'] = ['url' => $item['viewurl'], 'label' => get_string('overview:action:open', 'local_eportfolio'),
+                'outline' => true];
+        $this->add_grade_details($ent, $item, $course, true);
+        return $item;
+    }
+
+    /**
+     * Add activity, grade and feedback of a share for grading.
+     *
+     * @param \stdClass $ent
+     * @param array $item
+     * @param \stdClass|null $course
+     * @param bool $grader the current user grades (section grade)
+     * @return void
+     */
+    private function add_grade_details(\stdClass $ent, array &$item, $course, bool $grader): void {
+        $grading = $this->get_grading_details($ent, !empty($course));
+
+        if ($grading->instancename !== '') {
+            $item['meta'][] = [
+                'label' => get_string('overview:table:instancename', 'local_eportfolio'),
+                'text' => $grading->instancename,
+                'url' => $grading->instanceurl,
+            ];
+        }
+
+        if ($grading->grade) {
+            $item['status'] = 'graded';
+            $item['badges'][] = [
+                'variant' => 'success',
+                'icon' => 'i/checked',
+                'text' => get_string('overview:status:graded', 'local_eportfolio', s($grading->grade->grade) . ' %'),
+            ];
+
+            // Check, if a feedback file was uploaded. The file might be missing.
+            if (!$grader && !empty($grading->grade->feedbackfileid)) {
+                $feedbackfile = get_file_storage()->get_file_by_id($grading->grade->feedbackfileid);
+                if ($feedbackfile) {
+                    $feedbackfileurl = \moodle_url::make_pluginfile_url($feedbackfile->get_contextid(),
+                            $feedbackfile->get_component(), $feedbackfile->get_filearea(), $feedbackfile->get_itemid(),
+                            $feedbackfile->get_filepath(), $feedbackfile->get_filename(), false);
+                    $item['meta'][] = [
+                        'label' => get_string('overview:table:actions:feedbackfile', 'local_eportfolio'),
+                        'text' => $feedbackfile->get_filename(),
+                        'url' => $feedbackfileurl->out(false),
+                    ];
+                }
+            }
+        } else if (!empty($grading->cmid)) {
+            $item['status'] = 'open';
+            $item['badges'][] = [
+                'variant' => 'warning',
+                'icon' => 'i/duration',
+                'text' => get_string('overview:status:open', 'local_eportfolio'),
+            ];
+        }
+
+        if (!empty($grading->cmid)) {
+            // Grade URL is only available, if the course module is available and visible.
+            $gradeurl = new \moodle_url('/mod/eportfolio/grade.php', ['id' => $grading->cmid, 'eportid' => $ent->id]);
+            if ($grader) {
+                $item['primary'] = [
+                    'url' => $gradeurl->out(false),
+                    'label' => get_string($grading->grade ? 'overview:action:regrade' : 'overview:action:grade',
+                            'local_eportfolio'),
+                    'accent' => !$grading->grade,
+                    'outline' => (bool) $grading->grade,
+                ];
+                $item['secondary'] = ['url' => $item['viewurl'],
+                        'label' => get_string('overview:action:open', 'local_eportfolio')];
+            } else {
+                $item['menu'][] = ['url' => $gradeurl->out(false),
+                        'label' => get_string('overview:action:viewgrade', 'local_eportfolio'), 'icon' => 'i/grades'];
+            }
+        }
+    }
+
+    /**
+     * Shared until / expiring / expired.
+     *
+     * @param \stdClass $ent
+     * @param array $item
+     * @return void
+     */
+    private function add_enddate_details(\stdClass $ent, array &$item): void {
+        if ($ent->shareoption === 'grade') {
+            return;
+        }
+
+        if (empty($ent->enddate)) {
+            $item['meta'][] = ['label' => get_string('overview:table:shareend', 'local_eportfolio'),
+                    'text' => get_string('overview:noenddate', 'local_eportfolio')];
+            return;
+        }
+
+        $item['meta'][] = $this->date_meta(get_string('overview:table:shareend', 'local_eportfolio'), $ent->enddate);
+        $now = time();
+
+        if ($ent->enddate < $now) {
+            $item['status'] = 'expired';
+            $item['badges'][] = ['variant' => 'secondary', 'icon' => 'i/hide',
+                    'text' => get_string('overview:status:expired', 'local_eportfolio')];
+        } else if ($ent->enddate - $now < self::EXPIRING) {
+            $item['status'] = 'expiring';
+            $item['badges'][] = ['variant' => 'warning', 'icon' => 'i/duration',
+                    'text' => get_string('overview:status:expiring', 'local_eportfolio',
+                            userdate($ent->enddate, get_string('strftimedatefullshort', 'core_langconfig')))];
+        }
+    }
+
+    /**
+     * Summary of whom the share is visible to.
+     *
+     * @param \stdClass $ent
+     * @return string plain text
+     */
+    private function get_audience(\stdClass $ent): string {
+        if (!empty($ent->fullcourse)) {
+            return get_string('overview:table:participants:fullcourse', 'local_eportfolio');
+        }
+
+        $coursecontext = \context_course::instance($ent->courseid, IGNORE_MISSING);
+        if (!$coursecontext) {
+            return '';
+        }
+
+        $parts = [];
+
+        $userids = local_eportfolio_explode_ids($ent->enrolled);
+        if ($userids) {
+            if (!empty($this->config->disableuserselection) && !$this->is_grading_teacher((int) $ent->courseid)) {
+                $parts[] = get_string('overview:table:participants:enrolled', 'local_eportfolio');
+            } else {
+                $names = [];
+                foreach ($userids as $uid) {
+                    if (isset($this->cache['users'][$uid])) {
+                        $names[] = fullname($this->cache['users'][$uid]);
+                    }
+                }
+                $more = count($names) - 3;
+                $names = array_slice($names, 0, 3);
+                if ($more > 0) {
+                    $names[] = get_string('overview:audience:more', 'local_eportfolio', $more);
+                }
+                if ($names) {
+                    $parts[] = implode(', ', $names);
+                }
+            }
+        }
+
+        $roleids = local_eportfolio_explode_ids($ent->roles);
+        if ($roleids) {
+            if (!isset($this->cache['roles'][(int) $ent->courseid])) {
+                $this->cache['roles'][(int) $ent->courseid] = role_get_names($coursecontext, ROLENAME_ALIAS, true);
+            }
+            $rolenames = array_intersect_key($this->cache['roles'][(int) $ent->courseid], array_flip($roleids));
+            if ($rolenames) {
+                $parts[] = get_string('overview:table:participants:courserole', 'local_eportfolio') . implode(', ', $rolenames);
+            }
+        }
+
+        $groupids = local_eportfolio_explode_ids($ent->coursegroups);
+        if ($groupids) {
+            if (!isset($this->cache['groups'][(int) $ent->courseid])) {
+                $this->cache['groups'][(int) $ent->courseid] = groups_get_all_groups($ent->courseid);
+            }
+            $groupnames = [];
+            foreach ($groupids as $gid) {
+                if (isset($this->cache['groups'][(int) $ent->courseid][$gid])) {
+                    $groupnames[] = format_string($this->cache['groups'][(int) $ent->courseid][$gid]->name, true,
+                            ['context' => $coursecontext]);
+                }
+            }
+            if ($groupnames) {
+                $parts[] = get_string('overview:table:participants:coursegroup', 'local_eportfolio') . implode(', ', $groupnames);
+            }
+        }
+
+        return implode(' · ', $parts);
+    }
+
+    /**
+     * Is the current user grading teacher in the course? Cached per course.
+     *
+     * @param int $courseid
+     * @return bool
+     */
+    private function is_grading_teacher(int $courseid): bool {
+        if (!isset($this->cache['teacher'][$courseid])) {
+            $coursecontext = \context_course::instance($courseid, IGNORE_MISSING);
+            $this->cache['teacher'][$courseid] = $coursecontext &&
+                    local_eportfolio_is_grading_teacher($this->config, $coursecontext);
+        }
+        return $this->cache['teacher'][$courseid];
+    }
+
+    /**
+     * Title of an entry: entered title, H5P title or filename. Plain text, still to be escaped.
+     *
+     * @param \stdClass $ent
+     * @return string
+     */
+    private function get_title(\stdClass $ent): string {
+        if (!empty($ent->title)) {
+            return (string) $ent->title;
+        }
+
+        $file = $this->get_entry_file($ent);
+        if (!$file) {
+            return get_string('overview:untitled', 'local_eportfolio');
+        }
+
+        $h5p = $this->cache['h5p'][$file->get_pathnamehash()] ?? null;
+        $title = ($h5p) ? self::title_from_json($h5p->jsoncontent) : '';
+        return ($title !== '') ? $title : $file->get_filename();
+    }
+
+    /**
+     * The file shown for an entry: the personal file, or the copy in the course.
+     *
+     * @param \stdClass $ent
+     * @return \stored_file|null
+     */
+    private function get_entry_file(\stdClass $ent) {
+        if ($this->section === 'my') {
+            return $this->cache['files'][(int) $ent->fileid] ?? null;
+        }
+        if (!empty($ent->fileidcontext) && isset($this->cache['files'][(int) $ent->fileidcontext])) {
+            return $this->cache['files'][(int) $ent->fileidcontext];
+        }
+        return $this->cache['files'][(int) ($ent->fileid ?? 0)] ?? null;
+    }
+
+    /**
+     * Icon of the H5P content type.
+     *
+     * @param \stored_file|null $file
+     * @return array|false
+     */
+    private function get_icon($file) {
+        if (!$file) {
+            return false;
+        }
+        $h5p = $this->cache['h5p'][$file->get_pathnamehash()] ?? null;
+        $library = ($h5p) ? ($this->cache['libraries'][(int) $h5p->mainlibraryid] ?? null) : null;
+        if (!$library) {
+            return false;
+        }
+
+        if (!array_key_exists((int) $library->id, $this->cache['icons'])) {
+            \core_h5p\local\library\autoloader::register();
+            $storage = new \core_h5p\file_storage();
+            $this->cache['icons'][(int) $library->id] = $storage->get_icon_url((int) $library->id, $library->machinename,
+                    (int) $library->majorversion, (int) $library->minorversion);
+        }
+
+        $url = $this->cache['icons'][(int) $library->id];
+        return ($url) ? ['url' => $url, 'alt' => ''] : false;
+    }
+
+    /**
+     * Course name and link, or null if the course was deleted.
+     *
+     * @param int $courseid
+     * @return \stdClass|null
+     */
+    private function get_course($courseid) {
+        $course = $this->cache['courses'][(int) $courseid] ?? null;
+        $coursecontext = ($course) ? \context_course::instance($course->id, IGNORE_MISSING) : null;
+        if (!$course || !$coursecontext) {
+            return null;
+        }
+        return (object) [
+            'id' => (int) $course->id,
+            'name' => format_string($course->fullname, true, ['context' => $coursecontext]),
+            'url' => (new \moodle_url('/course/view.php', ['id' => $course->id]))->out(false),
+        ];
+    }
+
+    /**
+     * Meta entry with a date.
+     *
+     * @param string $label
+     * @param int $timestamp
+     * @return array
+     */
+    private function date_meta(string $label, $timestamp): array {
+        return [
+            'label' => $label,
+            'text' => userdate((int) $timestamp, get_string('strftimedatefullshort', 'core_langconfig')),
+            'datetime' => date('c', (int) $timestamp),
+        ];
+    }
+
+    /**
+     * Sort the entries by the selected field.
+     *
+     * @param array $items
+     * @return array
+     */
+    private function sort_items(array $items): array {
+        $sort = $this->sort;
+        usort($items, function($a, $b) use ($sort) {
+            if ($sort === 'title') {
+                return \core_text::strtolower($a['title']) <=> \core_text::strtolower($b['title']);
+            }
+            return $b[$sort] <=> $a[$sort];
+        });
+
+        foreach ($items as &$item) {
+            $item['search'] = \core_text::strtolower(implode(' ', $item['searchparts']));
+            $item['sorttitle'] = \core_text::strtolower($item['title']);
+            unset($item['searchparts'], $item['hasdivider']);
+            // Mustache looks up missing keys in the parent context, so the optional keys are always set.
+            if ($item['primary']) {
+                $item['primary'] += ['icon' => false, 'accent' => false, 'outline' => false, 'action' => false];
+            }
+            if ($item['secondary']) {
+                $item['secondary'] += ['action' => false];
+            }
+            foreach ($item['menu'] as &$entry) {
+                $entry += ['icon' => false, 'action' => false, 'danger' => false, 'divider' => false, 'actionid' => 0,
+                        'sharecount' => 0, 'actioncourse' => '', 'actiontype' => ''];
+            }
+            unset($entry);
+            foreach ($item['chips'] as &$chip) {
+                $chip += ['count' => 0];
+            }
+            unset($chip);
+            foreach ($item['meta'] as &$meta) {
+                $meta += ['url' => false, 'datetime' => false];
+            }
+            unset($meta);
+            $item['hasbadges'] = !empty($item['badges']);
+            $item['hasmenu'] = !empty($item['menu']);
+            $item['menulabel'] = get_string('overview:actionsfor', 'local_eportfolio', $item['title']);
+        }
+        return $items;
+    }
+
+    /**
+     * Does the entry match search and filters?
+     *
+     * @param array $item
+     * @return bool
+     */
+    private function matches(array $item): bool {
+        if ($this->query !== '' && strpos($item['search'], \core_text::strtolower($this->query)) === false) {
+            return false;
+        }
+        if ($this->type !== '' && $item['type'] !== $this->type) {
+            return false;
+        }
+        if ($this->status !== '' && $item['status'] !== $this->status) {
+            return false;
+        }
+        if ($this->courseid && $this->section !== 'my' && $item['courseid'] !== $this->courseid) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Sort fields of the section, the first one is the default.
+     *
+     * @return string[]
+     */
+    private function get_sort_fields(): array {
+        if ($this->section === 'my') {
+            return ['modified', 'title', 'created'];
+        }
+        return ['shared', 'title'];
+    }
+
+    /**
+     * Header with greeting, numbers and the actions to create an ePortfolio.
+     *
+     * @return array
+     */
+    private function get_header(): array {
+        global $DB, $USER;
+
+        $header = [
+            'greeting' => get_string('overview:greeting', 'local_eportfolio', $USER->firstname),
+            'stats' => [
+                [
+                    'value' => $DB->count_records('local_eportfolio', ['usermodified' => $USER->id]),
+                    'label' => get_string('overview:stat:eportfolios', 'local_eportfolio'),
+                ],
+                [
+                    'value' => $DB->count_records('local_eportfolio_share', ['usermodified' => $USER->id]),
+                    'label' => get_string('overview:stat:shares', 'local_eportfolio'),
+                ],
+            ],
+            'createurl' => (new \moodle_url('/local/eportfolio/create.php'))->out(false),
+            'uploadurl' => (new \moodle_url('/local/eportfolio/upload.php'))->out(false),
+            'templateurl' => (new \moodle_url('/local/eportfolio/index.php', ['section' => 'template']))->out(false),
+            'helpurl' => !empty($this->config->helpandfaq) ? $this->config->helpandfaq :
+                    'https://github.com/weqon/moodle-local_eportfolio/wiki',
+        ];
+
+        // Quickstart with the content type H5P.Portfolio, if it is installed and enabled.
+        $portfolio = $this->get_h5p_portfolio();
+        if ($portfolio->enabled) {
+            $header['quickstarturl'] = (new \moodle_url('/local/eportfolio/create.php',
+                    ['library' => $portfolio->urlparam]))->out(false);
+        }
+
+        $opengrades = $this->count_open_grades();
+        if ($opengrades !== null) {
+            $header['stats'][] = [
+                'value' => $opengrades,
+                'label' => get_string('overview:stat:opengrades', 'local_eportfolio'),
+                'attention' => $opengrades > 0,
+            ];
+        }
+
+        return $header;
+    }
+
+    /**
+     * Section navigation.
+     *
+     * @return array
+     */
+    private function get_nav(): array {
+        global $DB, $USER;
+
+        $counts = [
+            'my' => $DB->count_records('local_eportfolio', ['usermodified' => $USER->id]),
+            'myshares' => $DB->count_records('local_eportfolio_share', ['usermodified' => $USER->id]),
+        ];
+
+        $nav = [];
+        foreach (self::SECTIONS as $section) {
+            $entry = [
+                'key' => $section,
+                'label' => get_string('overview:section:' . $section, 'local_eportfolio'),
+                'url' => (new \moodle_url('/local/eportfolio/index.php', ['section' => $section]))->out(false),
+                'current' => $section === $this->section,
+            ];
+            if (isset($counts[$section])) {
+                $entry['count'] = $counts[$section];
+            }
+            if ($section === 'grade') {
+                $open = $this->count_open_grades();
+                if ($open === null) {
+                    continue;
+                }
+                $entry['end'] = true;
+                if ($open > 0) {
+                    $entry['count'] = $open;
+                    $entry['countlabel'] = get_string('overview:count:open', 'local_eportfolio', $open);
+                    $entry['attention'] = true;
+                }
+            }
+            $nav[] = $entry;
+        }
+
+        return $nav;
+    }
+
+    /**
+     * Number of open gradings for the current user, null if the user does not grade at all.
+     *
+     * The section "For grading" is shown to users with a grading role in a course with shares for grading.
+     *
+     * @return int|null
+     */
+    private function count_open_grades(): ?int {
+        global $DB, $USER;
+
+        if ($this->cache['opengrades'] !== false) {
+            return $this->cache['opengrades'];
+        }
+
+        $this->cache['opengrades'] = null;
+        $result = null;
+        $courseids = $DB->get_fieldset_sql("SELECT DISTINCT courseid FROM {local_eportfolio_share}
+                                             WHERE shareoption = :grade AND usermodified <> :userid",
+                ['grade' => 'grade', 'userid' => $USER->id]);
+
+        $teachercourses = [];
+        foreach ($courseids as $courseid) {
+            if (is_siteadmin() || $this->is_grading_teacher((int) $courseid)) {
+                $teachercourses[] = (int) $courseid;
+            }
+        }
+
+        if (empty($teachercourses)) {
+            return null;
+        }
+
+        if (!$this->grade_table_exists()) {
+            $this->cache['opengrades'] = 0;
+            return 0;
+        }
+
+        [$insql, $params] = $DB->get_in_or_equal($teachercourses, SQL_PARAMS_NAMED);
+        $params['grade'] = 'grade';
+        $params['userid'] = $USER->id;
+        $result = (int) $DB->count_records_sql("SELECT COUNT(s.id)
+                                                  FROM {local_eportfolio_share} s
+                                             LEFT JOIN {eportfolio_grade} g ON g.cmid = s.cmid
+                                                       AND g.fileidcontext = s.fileidcontext
+                                                       AND g.userid = s.usermodified
+                                                 WHERE s.shareoption = :grade AND s.usermodified <> :userid
+                                                       AND g.id IS NULL AND s.courseid $insql", $params);
+        $this->cache['opengrades'] = $result;
+        return $result;
+    }
+
+    /**
+     * Search, filter, sort and view switch.
+     *
+     * @return array
+     */
+    private function get_toolbar(): array {
+        global $DB;
+
+        $toolbar = [
+            'action' => (new \moodle_url('/local/eportfolio/index.php'))->out(false),
+            'section' => $this->section,
+            'query' => $this->query,
+            'courseid' => $this->courseid,
+            'sortoptions' => [],
+            'filters' => [],
+        ];
+
+        foreach ($this->get_sort_fields() as $field) {
+            $toolbar['sortoptions'][] = [
+                'value' => $field,
+                'label' => get_string('overview:sort:' . $field, 'local_eportfolio'),
+                'selected' => $field === $this->sort,
+            ];
+        }
+
+        if ($this->section === 'myshares') {
+            $toolbar['filtername'] = 'type';
+            $toolbar['filterlegend'] = get_string('overview:filter:type', 'local_eportfolio');
+            foreach (array_merge([''], self::TYPES) as $type) {
+                $toolbar['filters'][] = [
+                    'value' => $type,
+                    'label' => get_string(($type === '') ? 'overview:filter:all' : 'overview:type:' . $type, 'local_eportfolio'),
+                    'checked' => $type === $this->type,
+                ];
+            }
+        } else if ($this->section === 'grade') {
+            $toolbar['filtername'] = 'status';
+            $toolbar['filterlegend'] = get_string('overview:filter:status', 'local_eportfolio');
+            foreach (['', 'open', 'graded'] as $status) {
+                $toolbar['filters'][] = [
+                    'value' => $status,
+                    'label' => get_string(($status === '') ? 'overview:filter:all' : 'overview:filter:' . $status,
+                            'local_eportfolio'),
+                    'checked' => $status === $this->status,
+                ];
+            }
+        }
+        $toolbar['hasfilters'] = !empty($toolbar['filters']);
+
+        $iscards = appearance::get_view() === appearance::VIEW_CARDS;
+        $toolbar['views'] = [
+            ['value' => appearance::VIEW_CARDS, 'label' => get_string('overview:view:cards', 'local_eportfolio'),
+                    'icon' => 'i/report', 'checked' => $iscards],
+            ['value' => appearance::VIEW_LIST, 'label' => get_string('overview:view:list', 'local_eportfolio'),
+                    'icon' => 'i/navigationitem', 'checked' => !$iscards],
+        ];
+
+        if ($this->courseid) {
+            $course = $DB->get_record('course', ['id' => $this->courseid], 'id, fullname');
+            $coursecontext = \context_course::instance($this->courseid, IGNORE_MISSING);
+            if ($course && $coursecontext) {
+                $toolbar['coursefilter'] = [
+                    'label' => get_string('overview:filter:course', 'local_eportfolio',
+                            format_string($course->fullname, true, ['context' => $coursecontext])),
+                    'removeurl' => (new \moodle_url('/local/eportfolio/index.php', ['section' => $this->section]))->out(false),
+                ];
+            }
+        }
+
+        return $toolbar;
+    }
+
+    /**
+     * Empty state of the section (no entries at all).
+     *
+     * @return array
+     */
+    private function get_section_empty_state(): array {
+        $state = [
+            'iconkey' => 'i/folder',
+            'iconcomponent' => 'core',
+            'h3' => true,
+            'heading' => get_string('overview:empty:' . $this->section . ':title', 'local_eportfolio'),
+            'text' => get_string('overview:empty:' . $this->section, 'local_eportfolio'),
+            'actions' => [],
+        ];
+
+        if ($this->section === 'my') {
+            $portfolio = $this->get_h5p_portfolio();
+            if ($portfolio->enabled) {
+                $state['actions'][] = [
+                    'url' => (new \moodle_url('/local/eportfolio/create.php', ['library' => $portfolio->urlparam]))->out(false),
+                    'label' => get_string('overview:eportfolio:quickstart', 'local_eportfolio'),
+                    'primary' => true,
+                ];
+            }
+            $state['actions'][] = [
+                'url' => (new \moodle_url('/local/eportfolio/upload.php'))->out(false),
+                'label' => get_string('overview:eportfolio:uploadnewfile', 'local_eportfolio'),
+                'primary' => !$portfolio->enabled,
+            ];
+            $state['actions'][] = [
+                'url' => (new \moodle_url('/local/eportfolio/index.php', ['section' => 'template']))->out(false),
+                'label' => get_string('overview:create:fromtemplate', 'local_eportfolio'),
+            ];
+            $state['actions'] = array_slice($state['actions'], 0, 2);
+        } else if ($this->section === 'myshares') {
+            $state['iconkey'] = 'i/share';
+            $state['actions'][] = [
+                'url' => (new \moodle_url('/local/eportfolio/index.php', ['section' => 'my']))->out(false),
+                'label' => get_string('overview:section:my', 'local_eportfolio'),
+                'primary' => true,
+            ];
+        } else if ($this->section === 'grade') {
+            $state['iconkey'] = 'i/grades';
+        } else if ($this->section === 'shared') {
+            $state['iconkey'] = 'i/users';
+        }
+        $state['hasactions'] = !empty($state['actions']);
+
+        return $state;
     }
 
     /**
@@ -862,281 +1303,44 @@ class overview {
      *
      * @param \stdClass $ent entry from local_eportfolio_share
      * @param bool $courseexists
-     * @return \stdClass cmid (0 if not available), instancelink (HTML) and grade (record or false)
+     * @return \stdClass cmid (0 if not available), instancename, instanceurl and grade (record or false)
      */
     private function get_grading_details($ent, $courseexists) {
-        global $DB;
-
-        $details = new \stdClass();
-        $details->cmid = 0;
-        $details->instancelink = './.';
-        $details->grade = false;
+        $details = (object) ['cmid' => 0, 'instancename' => '', 'instanceurl' => '', 'grade' => false];
 
         if (!$courseexists || empty($ent->cmid)) {
             return $details;
         }
 
-        // Returns false, if the activity plugin is not available.
-        $coursemodules = local_eportfolio_get_eportfolio_cm($ent->courseid);
-
-        if (empty($coursemodules)) {
-            return $details;
-        }
-
-        foreach ($coursemodules as $cmods) {
-            if ((int) $cmods->id === (int) $ent->cmid) {
-                $details->cmid = (int) $ent->cmid;
-            }
-        }
-
-        if (empty($details->cmid)) {
-            return $details;
-        }
-
-        $cm = get_coursemodule_from_id('eportfolio', $details->cmid);
-        $moduleinstance = ($cm) ? $DB->get_record('eportfolio', ['id' => $cm->instance]) : false;
-
-        if ($moduleinstance) {
-            $instanceurl = new \moodle_url('/mod/eportfolio/view.php', ['id' => $details->cmid]);
-            $details->instancelink = \html_writer::link($instanceurl,
-                    format_string($moduleinstance->name, true, ['context' => \context_module::instance($cm->id)]));
-        }
-
-        // Check, if grade exists.
-        $details->grade = $DB->get_record('eportfolio_grade',
-                ['courseid' => $ent->courseid, 'userid' => $ent->usermodified, 'fileidcontext' => $ent->fileidcontext,
-                        'cmid' => $details->cmid]);
-
-        return $details;
-    }
-
-    /**
-     * Generate view button.
-     *
-     * @param string $url
-     * @return mixed
-     */
-    public function action_button_view($url) {
-        global $OUTPUT;
-
-        $icon = $OUTPUT->pix_icon('i/search', get_string('overview:table:actions:view', 'local_eportfolio'));
-        return \html_writer::link($url, $icon, ['class' => 'me-2']);
-    }
-
-    /**
-     * Generate share button.
-     *
-     * @param string $url
-     * @return mixed
-     */
-    public function action_button_share($url) {
-        global $OUTPUT;
-
-        $icon = $OUTPUT->pix_icon('i/share', get_string('overview:table:actions:share', 'local_eportfolio'));
-        return \html_writer::link($url, $icon, ['class' => 'me-2']);
-    }
-
-    /**
-     * Generate edit button.
-     *
-     * @param string $url
-     * @return mixed
-     */
-    public function action_button_edit($url) {
-        global $OUTPUT;
-
-        $icon = $OUTPUT->pix_icon('i/edit', get_string('overview:table:actions:edit', 'local_eportfolio'));
-        return \html_writer::link($url, $icon, ['class' => 'me-2']);
-    }
-
-    /**
-     * Generate delete button.
-     *
-     * @param string $url
-     * @param string $filename
-     * @return mixed
-     */
-    public function action_button_delete($url, $filename) {
-        global $OUTPUT;
-
-        $data = new \stdClass();
-        $data->deleteurl = $url->out(false);
-        $data->title = $filename;
-        $data->titlejson = self::json_for_attribute($filename);
-
-        return $OUTPUT->render_from_template('local_eportfolio/button_delete', $data);
-    }
-
-    /**
-     * Encode a text as JSON string that is safe inside an HTML attribute.
-     *
-     * The dialog buttons pass the title as JSON in a single quoted attribute. Quotes, apostrophes, tags and
-     * ampersands are encoded as unicode sequences, so the text can neither break the JSON nor leave the attribute.
-     *
-     * @param string $text
-     * @return string JSON string including the surrounding double quotes
-     */
-    private static function json_for_attribute($text) {
-        return json_encode((string) $text,
-                JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE |
-                JSON_INVALID_UTF8_SUBSTITUTE);
-    }
-
-    /**
-     * Generate undo button.
-     *
-     * @param string $url
-     * @param string $filename
-     * @return mixed
-     */
-    public function action_button_undo($url, $filename, $istemplate) {
-        global $OUTPUT;
-
-        $data = new \stdClass();
-        $data->undourl = $url->out(false);
-        $data->title = $filename;
-        $data->titlejson = self::json_for_attribute($filename);
-        $data->istemplate = $istemplate;
-
-        return $OUTPUT->render_from_template('local_eportfolio/button_undo', $data);
-    }
-
-    /**
-     * Generate grading button.
-     *
-     * @param string $url
-     * @return mixed
-     */
-    public function action_button_grade($url) {
-        global $OUTPUT;
-
-        $icon = $OUTPUT->pix_icon('e/table', get_string('overview:table:actions:viewgradeform', 'local_eportfolio'));
-        return \html_writer::link($url, $icon, ['class' => 'me-2']);
-    }
-
-    /**
-     * Generate reuse button.
-     *
-     * @param string $url
-     * @param string $filename
-     * @return mixed
-     */
-    public function action_button_reuse($url, $filename) {
-        global $OUTPUT;
-
-        $data = new \stdClass();
-        $data->reuseurl = $url->out(false);
-        $data->title = $filename;
-
-        return $OUTPUT->render_from_template('local_eportfolio/button_reuse', $data);
-    }
-
-    /**
-     * Generate feedback file button.
-     *
-     * @param string $url
-     * @param string $filename
-     * @return mixed
-     */
-    public function action_button_feedback_file($url, $filename) {
-        global $OUTPUT;
-
-        $data = new \stdClass();
-        $data->feedbackfile = $url->out(false);
-        $data->title = $filename;
-
-        return $OUTPUT->render_from_template('local_eportfolio/button_feedback_file', $data);
-    }
-
-    /**
-     * Generate the navbar.
-     *
-     * @return object
-     */
-    private function generate_navbar() {
-        global $DB;
-
-        $navitems = new \stdClass();
-
-        // Set aria-selected to false by default.
-        $navitems->myselected = 'false';
-        $navitems->mysharedselected = 'false';
-        $navitems->mygradeselected = 'false';
-        $navitems->sharedselected = 'false';
-        $navitems->gradeselected = 'false';
-        $navitems->templateselected = 'false';
-
-        // Get the active tab class and set aria-selected to true.
-        switch ($this->section) {
-            case 'my':
-                $navitems->myactive = 'active';
-                $navitems->myselected = 'true';
-                $navitems->myariaselected = 'aria-selected="true"';
-                break;
-            case 'myshared':
-                $navitems->mysharedactive = 'active';
-                $navitems->mysharedselected = 'true';
-                $navitems->mysharedariaselected = 'aria-selected="true"';
-                break;
-            case 'mygrade':
-                $navitems->mygradeactive = 'active';
-                $navitems->mygradeselected = 'true';
-                $navitems->mygradeariaselected = 'aria-selected="true"';
-                break;
-            case 'shared':
-                $navitems->sharedactive = 'active';
-                $navitems->sharedselected = 'true';
-                $navitems->sharedariaselected = 'aria-selected="true"';
-                break;
-            case 'grade':
-                $navitems->gradeactive = 'active';
-                $navitems->gradeselected = 'true';
-                $navitems->gradeariaselected = 'aria-selected="true"';
-                break;
-            case 'template':
-                $navitems->templateactive = 'active';
-                $navitems->templateselected = 'true';
-                $navitems->templateariaselected = 'aria-selected="true"';
-                break;
-        }
-
-        // General links.
-        $myurl = new \moodle_url($this->url, ['section' => 'my']);
-        $navitems->myurl = $myurl->out(false);
-        $mysharedurl = new \moodle_url($this->url, ['section' => 'myshared']);
-        $navitems->mysharedurl = $mysharedurl->out(false);
-        $mygradeurl = new \moodle_url($this->url, ['section' => 'mygrade']);
-        $navitems->mygradeurl = $mygradeurl->out(false);
-        $sharedurl = new \moodle_url($this->url, ['section' => 'shared']);
-        $navitems->sharedurlurl = $sharedurl->out(false);
-        $templateurl = new \moodle_url($this->url, ['section' => 'template']);
-        $navitems->templateurl = $templateurl->out(false);
-
-        // Get all shared ePortfolios with type 'grade'.
-        $sharedtograde = $DB->get_records('local_eportfolio_share', ['shareoption' => 'grade']);
-
-        if ($sharedtograde) {
-            $isgradingteacher = false;
-
-            // We will check, if user has a specific capability in course context.
-            foreach ($sharedtograde as $sg) {
-                // The course might have been deleted in the meantime.
-                $coursecontext = \context_course::instance($sg->courseid, IGNORE_MISSING);
-                if ($coursecontext && has_capability('moodle/backup:backupcourse', $coursecontext)) {
-                    $isgradingteacher = true;
+        // The activities of the course, only those the user can access. False, if the plugin is not available.
+        $courseid = (int) $ent->courseid;
+        if (!isset($this->cache['cms'][$courseid])) {
+            $this->cache['cms'][$courseid] = [];
+            $coursemodules = local_eportfolio_get_eportfolio_cm($courseid);
+            if (!empty($coursemodules)) {
+                $modinfo = get_fast_modinfo($courseid);
+                foreach ($coursemodules as $cmod) {
+                    $cm = $modinfo->get_cm($cmod->id);
+                    $this->cache['cms'][$courseid][(int) $cmod->id] = (object) [
+                        'name' => $cm->get_formatted_name(),
+                        'url' => (new \moodle_url('/mod/eportfolio/view.php', ['id' => $cmod->id]))->out(false),
+                    ];
                 }
             }
-
-            if ($isgradingteacher) {
-                $navitems->sharedeportfoliosgrade = true;
-                $gradeurl = new \moodle_url($this->url, ['section' => 'grade']);
-                $navitems->gradeurl = $gradeurl->out(false);
-
-            }
         }
 
-        return $navitems;
+        $cm = $this->cache['cms'][$courseid][(int) $ent->cmid] ?? null;
+        if (!$cm) {
+            return $details;
+        }
 
+        $details->cmid = (int) $ent->cmid;
+        $details->instancename = $cm->name;
+        $details->instanceurl = $cm->url;
+        $details->grade = $this->cache['grades'][$ent->courseid . '-' . $ent->usermodified . '-' . $ent->fileidcontext . '-' .
+                $details->cmid] ?? false;
+
+        return $details;
     }
 
     /**
@@ -1157,7 +1361,21 @@ class overview {
             return '';
         }
 
-        $jsondecode = json_decode($h5pfile->jsoncontent);
+        return self::title_from_json($h5pfile->jsoncontent);
+    }
+
+    /**
+     * Title from the JSON content of an H5P record, plain text.
+     *
+     * @param string|null $json
+     * @return string
+     */
+    private static function title_from_json($json): string {
+        if (empty($json)) {
+            return '';
+        }
+
+        $jsondecode = json_decode($json);
 
         if (!is_object($jsondecode)) {
             return '';
@@ -1186,6 +1404,9 @@ class overview {
      * @return object
      */
     public function get_h5p_portfolio() {
+        if ($this->cache['portfolio'] !== null) {
+            return $this->cache['portfolio'];
+        }
 
         // Store Portfolio details.
         $type = new \stdClass();
@@ -1207,6 +1428,7 @@ class overview {
             $type->enabled = true;
         }
 
+        $this->cache['portfolio'] = $type;
         return $type;
     }
 }
